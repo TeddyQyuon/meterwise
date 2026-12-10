@@ -54,6 +54,7 @@ export default function BootScreen({
               </p>
             </>
           )}
+          <a className="button secondary" href="?guest=1">Browse the read-only guest forecast</a>
         </section>
 
         {!error && (

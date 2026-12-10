@@ -63,6 +63,10 @@ export default function EstateApp(){
       try{
         const current=await bootstrapEstate();
         if(active){
+          if (current.guestPreview) {
+            window.location.replace('?guest=1');
+            return;
+          }
           bootData.current=current.overview;
           setAuthInfo(current.authInfo);
           setRole(current.role);

@@ -30,9 +30,14 @@ let bootstrapRequest;
 export function bootstrapEstate() {
   if (!bootstrapRequest) {
     bootstrapRequest = estateApi('/session?view=estate&bootstrap=1')
-      .catch(error => {
+      .catch(async error => {
         if (!(error instanceof RequestError) || error.status !== 401) throw error;
-        return estateApi('/session?view=estate&bootstrap=1', postEstate({role:'manager'}));
+        try {
+          return await estateApi('/session?view=estate&bootstrap=1', postEstate({role:'manager'}));
+        } catch (provisionError) {
+          if (provisionError.status === 503) return {guestPreview: true};
+          throw provisionError;
+        }
       }).finally(() => { bootstrapRequest = undefined; });
   }
   return bootstrapRequest;
