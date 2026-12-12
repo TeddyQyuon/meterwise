@@ -9,15 +9,15 @@ Detects:
 - Elevator motor drag / off-peak duty spikes
 - Rooftop solar generation underperformance / inverter trips during peak sunlight
 """
-from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List
+
 import numpy as np
 import pandas as pd
 from sklearn.ensemble import IsolationForest
 
-from ..core import SGT, parse_time, rounded
+from ..core import SGT, rounded
 from .features import compute_singapore_weather_proxies, extract_datetime_components
-from .schemas import AnomalyItem, AnomalyResponse, AnomalySummary
+from .schemas import AnomalyItem
 
 
 class EstateAnomalyDetector:

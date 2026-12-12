@@ -17,6 +17,7 @@
     "check:backend": "ruff check backend api tests/python"
   },
   "dependencies": {
+    "@fontsource-variable/dm-sans": "^5.3.1",
     "lucide-react": "^1.31.0",
     "react": "19.2.6",
     "react-dom": "19.2.6",

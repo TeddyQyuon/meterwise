@@ -122,7 +122,7 @@ def permitted_blocks(role, blocks=None, permitted_town=None):
     return [block for block in all_blocks if block["town"] == target_town]
 
 
-def energy_balance(readings, meters, start_day, end_day):
+def energy_balance(readings, meters, start_day, end_day, *, hourly=None):
     groups = {}
     for meter in meters:
         groups.setdefault(meter["block_id"], []).append(meter)
@@ -132,8 +132,14 @@ def energy_balance(readings, meters, start_day, end_day):
               if start_iso <= row["recorded_at"] < end_iso}
     load = solar = grid = consumed = exported = received = 0
     expected = int((end - start).total_seconds() / 3600) * len(meters)
+    if hourly is not None:
+        for offset in range(int((end - start).total_seconds() / 3600)):
+            moment = start + timedelta(hours=offset)
+            hourly.append({"date": moment.date().isoformat(), "hour": moment.hour,
+                           "load": 0, "solar": 0, "grid": 0 if meters else None, "received": 0})
     for assets in groups.values():
         time = start
+        offset = 0
         while time < end:
             timestamp, interval_load, interval_solar, count = iso(time), 0, 0, 0
             for meter in assets:
@@ -152,7 +158,22 @@ def energy_balance(readings, meters, start_day, end_day):
                 grid += max(0, interval_load - interval_solar)
                 consumed += min(interval_load, interval_solar)
                 exported += max(0, interval_solar - interval_load)
+            if hourly is not None:
+                point = hourly[offset]
+                point["load"] += interval_load
+                point["solar"] += interval_solar
+                point["received"] += count
+                if count != len(assets):
+                    point["grid"] = None
+                elif point["grid"] is not None:
+                    point["grid"] += max(0, interval_load - interval_solar)
+                offset += 1
             time += timedelta(hours=1)
+    if hourly is not None:
+        for point in hourly:
+            for field in ("load", "solar", "grid"):
+                if point[field] is not None:
+                    point[field] = rounded(point[field])
     complete = expected > 0 and received == expected
     return {"load": rounded(load), "solar": rounded(solar), "grid": rounded(grid) if complete else None,
             "selfConsumed": rounded(consumed) if complete else None, "exported": rounded(exported) if complete else None,
@@ -160,9 +181,9 @@ def energy_balance(readings, meters, start_day, end_day):
             "coverage": rounded(received / expected * 100) if expected else 0}
 
 
-def calculate_estate(readings, prior, blocks, meters, start, end, policy=None):
+def calculate_estate(readings, prior, blocks, meters, start, end, policy=None, *, hourly=None):
     active_policy = policy or POLICY
-    balance = energy_balance(readings, meters, start, end)
+    balance = energy_balance(readings, meters, start, end, hourly=hourly)
     days = date_range(start, end)
     previous = energy_balance(prior, meters, add_days(start, -len(days)), add_days(start, -1))
     summaries = []
@@ -238,7 +259,8 @@ def overview(db, access, query):
     boundary = iso(day_start(start))
     readings = [row for row in all_rows if row["recorded_at"] >= boundary]
     prior = [row for row in all_rows if row["recorded_at"] < boundary]
-    calculated = calculate_estate(readings, prior, blocks, meters, start, end, policy)
+    hourly = [] if query.get("resolution") == "hourly" else None
+    calculated = calculate_estate(readings, prior, blocks, meters, start, end, policy, hourly=hourly)
     issues = estate_issues(readings, meters, start, end)
     orders = db.all(f"SELECT {ORDER_COLUMNS} FROM estate_orders WHERE workspace_id=? AND block_id IN ("
                     + ",".join("?" for _ in blocks) + ") ORDER BY created_at DESC LIMIT 100",
@@ -253,6 +275,7 @@ def overview(db, access, query):
             "co2Kg": rounded(balance["grid"] * policy["gridFactor"]) if balance["complete"] else None,
             "change": calculated["change"], "units": sum(block["units"] for block in blocks),
             "openOrders": len(open_orders), "overdueOrders": sum(parse_time(order["due_at"]) < now() for order in open_orders)},
+            **({"hourly": hourly} if hourly is not None else {}),
             "chart": calculated["chart"], "services": calculated["services"], "issues": issues,
             "orders": orders, "policy": policy, "source": SOURCE}
 
