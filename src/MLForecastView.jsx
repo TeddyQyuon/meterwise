@@ -1,430 +1,250 @@
-import './ml.css';
-import {useState, useEffect, useCallback, useMemo} from 'react';
-import {
-  Sparkles,
-  Zap,
-  Sun,
-  Activity,
-  Layers,
-  Clock,
-  ShieldCheck,
-  RefreshCw,
-  LoaderCircle,
-  Lightbulb,
-  Sliders,
-  Leaf,
-  DollarSign,
-} from 'lucide-react';
-import {fetchMLForecast} from './ml-api';
+import { useEffect, useMemo, useState } from 'react';
+import { Activity, CircleHelp, LoaderCircle, RefreshCw, Sun, Zap, Leaf } from 'lucide-react';
+import { fetchMLForecast } from './ml-api';
+import { forecastSeries, totals } from './forecast';
+import { money, number, Panel } from './estate-ui';
 import MLForecastChart from './MLForecastChart';
 
-const numberFormat = (val, digits = 0) =>
-  new Intl.NumberFormat('en-SG', {maximumFractionDigits: digits, minimumFractionDigits: digits}).format(val);
-
-const money = (val) => `S$${new Intl.NumberFormat('en-SG', {minimumFractionDigits: 2, maximumFractionDigits: 2}).format(val)}`;
-
-export default function MLForecastView({town, block, catalogue, policy}) {
-  const tariff = policy?.tariff ?? 0.285;
-  const gridFactor = policy?.gridFactor ?? 0.402;
-  const [horizon, setHorizon] = useState(24);
-  const [viewMode, setViewMode] = useState('all');
-  const [showConfidence, setShowConfidence] = useState(true);
-  const [scenario, setScenario] = useState('baseline');
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [forecast, setForecast] = useState(null);
-
-  const loadData = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    try {
-      const data = await fetchMLForecast(town, block, horizon);
-      setForecast(data);
-    } catch (err) {
-      setError(err?.message || 'Failed to load ML forecast.');
-    } finally {
-      setLoading(false);
-    }
-  }, [town, block, horizon]);
-
-  useEffect(() => {
-    void loadData();
-  }, [loadData]);
-
-  const matchedBlock = catalogue?.find(b => b.id === block);
-  const selectedBlockLabel = block === 'all'
-    ? 'All permitted blocks'
-    : matchedBlock
-      ? `Blk ${matchedBlock.block} · ${matchedBlock.street}`
-      : block;
-
-  // Real-time What-If Scenario recalculation
-  const {simulatedSeries, scenarioImpact} = useMemo(() => {
-    if (!forecast?.series) return {simulatedSeries: [], scenarioImpact: null};
-
-    let totalSavedKwh = 0;
-    let peakShavedKwh = 0;
-
-    const modified = forecast.series.map(point => {
-      let d = point.predicted_demand;
-      let s = point.predicted_solar;
-
-      if (scenario === 'lighting') {
-        if (point.hour >= 0 && point.hour <= 5) {
-          const delta = d * 0.22;
-          d = Math.max(0.2, d - delta);
-          totalSavedKwh += delta;
-        }
-      } else if (scenario === 'solar_expand') {
-        const addedSolar = s * 0.50;
-        s = s + addedSolar;
-        totalSavedKwh += addedSolar;
-      } else if (scenario === 'pump_shift') {
-        if (point.hour >= 18 && point.hour <= 22) {
-          const shaved = d * 0.16;
-          d = Math.max(0.4, d - shaved);
-          peakShavedKwh = Math.max(peakShavedKwh, shaved);
-          totalSavedKwh += shaved * 0.4;
-        } else if (point.hour >= 11 && point.hour <= 14) {
-          d = d * 1.14; // pumped using zero-marginal-cost solar
-        }
-      }
-
-      const netGrid = Math.max(0, d - s);
-      const ratio = point.predicted_demand > 0 ? d / point.predicted_demand : 1;
-
-      return {
-        ...point,
-        predicted_demand: Number(d.toFixed(2)),
-        predicted_solar: Number(s.toFixed(2)),
-        net_predicted_grid: Number(netGrid.toFixed(2)),
-        demand_lower: Number((point.demand_lower * ratio).toFixed(2)),
-        demand_upper: Number((point.demand_upper * ratio).toFixed(2)),
-      };
-    });
-
-    const monthlyCostSaved = totalSavedKwh * tariff * 30;
-    const monthlyCo2Saved = totalSavedKwh * gridFactor * 30;
-
-    return {
-      simulatedSeries: modified,
-      scenarioImpact: {
-        savedKwh: totalSavedKwh,
-        monthlyCostSaved,
-        monthlyCo2Saved,
-        peakShavedKwh,
-      },
-    };
-  }, [forecast, scenario, tariff, gridFactor]);
-
+const modelNames = {
+  hourly_profile: 'Historical average',
+  gradient_boosting: 'Histogram gradient boosting',
+  lightgbm: 'LightGBM',
+  random_forest: 'Random forest',
+};
+const scenarios = {
+  baseline: ['Baseline', 'Uses the forecast for each block without changes.'],
+  lighting: ['Night dimming', 'Assumes 22% less common load from midnight through 05:59.'],
+  solar: [
+    'More solar',
+    'Increases hourly solar generation by 50%. Only power used on site reduces grid imports.',
+  ],
+  shift: [
+    'Shift evening load',
+    'Moves 16% of 18:00–22:59 demand to 11:00–14:59, split equally across four hours.',
+  ],
+};
+function Switch({ label, options, value, onChange }) {
   return (
-    <div className="ml-forecast-page">
-      {/* KPI Cards */}
-      {forecast && (
-        <div className="metrics estate-metrics ml-forecast-metrics">
-          <div className="metric">
-            <div className="metric-top">
-              Predicted Common Demand
-              <span className="metric-icon"><Zap size={17} /></span>
-            </div>
-            <div className="metric-value">
-              {numberFormat(forecast.summary.total_predicted_demand)}
-              <span>kWh</span>
-            </div>
-            <div className="metric-foot">
-              Peak {forecast.summary.peak_demand_kwh} kWh at {forecast.summary.peak_demand_hour} · MAE: {forecast.metrics.demand_mae} kWh
-            </div>
-          </div>
+    <div className="chart-tabs" role="group" aria-label={label}>
+      {Object.entries(options).map(([key, name]) => (
+        <button key={key} aria-pressed={key === value} onClick={() => onChange(key)}>
+          {name}
+        </button>
+      ))}
+    </div>
+  );
+}
 
-          <div className="metric">
-            <div className="metric-top">
-              Predicted Solar Generation
-              <span className="metric-icon"><Sun size={17} /></span>
+function Results({ forecast, policy, mode, setMode, scenario, setScenario }) {
+  const [bounds, setBounds] = useState(true);
+  const baseline = useMemo(() => forecastSeries(forecast.blocks), [forecast]);
+  const data = useMemo(
+    () => (scenario === 'baseline' ? baseline : forecastSeries(forecast.blocks, scenario)),
+    [forecast, scenario, baseline],
+  );
+  const summary = totals(data);
+  const saved = totals(baseline).grid - summary.grid;
+  const realBounds = !forecast.degraded && scenario === 'baseline' && mode !== 'grid';
+  const cards = [
+    [
+      Zap,
+      'Common load',
+      summary.load,
+      'Peak ' + number(summary.peakLoad.predicted_demand, 2) + ' kWh · ' + summary.peakLoad.label,
+    ],
+    [
+      Sun,
+      'Solar generation',
+      summary.solar,
+      summary.share === null ? 'No solar forecast' : number(summary.share, 1) + '% used on site',
+    ],
+    [Activity, 'Grid import', summary.grid, money(summary.grid * policy.tariff) + ' estimated cost'],
+    [
+      Leaf,
+      'Grid emissions',
+      summary.grid * policy.gridFactor,
+      'Based on ' + policy.gridFactor + ' kg CO₂ / kWh',
+    ],
+  ];
+  return (
+    <>
+      <div className="kpi-row forecast-kpis" aria-live="polite">
+        {cards.map(([Icon, title, value, detail], i) => (
+          <article className={'kpi ' + ['consumption', 'solar', 'peak', 'coverage'][i]} key={title}>
+            <div className="kpi-title">
+              <span>
+                <Icon size={17} />
+              </span>
+              {title}
             </div>
-            <div className="metric-value">
-              {numberFormat(forecast.summary.total_predicted_solar)}
-              <span>kWh</span>
+            <div className="kpi-main">
+              <strong>
+                {number(value, 1)}
+                <small>{i === 3 ? 'kg CO₂' : 'kWh'}</small>
+              </strong>
             </div>
-            <div className="metric-foot">
-              Peak {forecast.summary.peak_solar_kwh} kWh at {forecast.summary.peak_solar_hour} · {forecast.summary.self_consumption_rate}% on-site use
-            </div>
-          </div>
-
-          <div className="metric">
-            <div className="metric-top">
-              Projected Net Grid Import
-              <span className="metric-icon"><Activity size={17} /></span>
-            </div>
-            <div className="metric-value">
-              {numberFormat(forecast.summary.net_grid_kwh)}
-              <span>kWh</span>
-            </div>
-            <div className="metric-foot">
-              Est. Tariff: {money(forecast.summary.net_grid_kwh * tariff)} (at S${tariff}/kWh)
-            </div>
-          </div>
-
-          <div className="metric">
-            <div className="metric-top">
-              Avoided CO₂ & Accuracy
-              <span className="metric-icon"><ShieldCheck size={17} /></span>
-            </div>
-            <div className="metric-value">
-              {numberFormat(forecast.summary.total_predicted_solar * gridFactor, 1)}<span>kg</span>
-            </div>
-            <div className="metric-foot">
-              Avoided CO₂ · Backtested R²: {forecast.metrics.r2_score} (MAPE: {forecast.metrics.demand_mape}%)
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Main Forecast Panel */}
-      <section className="panel ml-chart-panel">
-        <div className="panel-heading">
-          <div>
-            <h2>
-              Hourly Demand & Solar Forecast
-              <span className="ml-tag"><Sparkles size={13} /> ML Predictive</span>
-            </h2>
-            <p>
-              Scope: <strong>{selectedBlockLabel}</strong> ({town === 'all' ? 'All Towns' : town}) · LightGBM Time-Series Regression
-            </p>
-          </div>
-
-          {/* Interactive Controls */}
-          <div className="ml-controls-row">
-            {/* Horizon switcher */}
-            <div className="segmented" role="group" aria-label="Forecast horizon">
-              <button
-                type="button"
-                className={horizon === 24 ? 'selected' : ''}
-                aria-pressed={horizon === 24}
-                onClick={() => setHorizon(24)}
-              >
-                24h Horizon
-              </button>
-              <button
-                type="button"
-                className={horizon === 48 ? 'selected' : ''}
-                aria-pressed={horizon === 48}
-                onClick={() => setHorizon(48)}
-              >
-                48h Horizon
-              </button>
-            </div>
-
-            {/* View Mode */}
-            <div className="segmented" role="group" aria-label="Energy mode">
-              <button
-                type="button"
-                className={viewMode === 'all' ? 'selected' : ''}
-                aria-pressed={viewMode === 'all'}
-                onClick={() => setViewMode('all')}
-              >
-                All Energy
-              </button>
-              <button
-                type="button"
-                className={viewMode === 'demand' ? 'selected' : ''}
-                aria-pressed={viewMode === 'demand'}
-                onClick={() => setViewMode('demand')}
-              >
-                Demand
-              </button>
-              <button
-                type="button"
-                className={viewMode === 'solar' ? 'selected' : ''}
-                aria-pressed={viewMode === 'solar'}
-                onClick={() => setViewMode('solar')}
-              >
-                Solar
-              </button>
-              <button
-                type="button"
-                className={viewMode === 'grid' ? 'selected' : ''}
-                aria-pressed={viewMode === 'grid'}
-                onClick={() => setViewMode('grid')}
-              >
-                Net Grid
-              </button>
-            </div>
-
-            {/* Confidence toggle */}
-            <label className="ml-checkbox-label">
-              <input
-                type="checkbox"
-                checked={showConfidence}
-                onChange={(e) => setShowConfidence(e.target.checked)}
-              />
-              <span>95% Bounds</span>
-            </label>
-
-            {/* Refresh */}
-            <button
-              type="button"
-              className="icon-button bordered"
-              aria-label="Refresh forecast"
-              disabled={loading}
-              onClick={() => void loadData()}
-            >
-              <RefreshCw size={17} className={loading ? 'spin' : ''} />
-            </button>
-          </div>
-        </div>
-
-        {/* Operational What-If Scenario Simulator Bar */}
-        {forecast && (
-          <div className="ml-scenario-box">
-            <div className="ml-scenario-header">
-              <div className="ml-scenario-title">
-                <Sliders size={16} />
-                <span>Operational What-If Simulator:</span>
-              </div>
-              {scenario !== 'baseline' && scenarioImpact && (
-                <div className="ml-scenario-impact-pill">
-                  <Leaf size={14} />
-                  <span>
-                    Est. {money(scenarioImpact.monthlyCostSaved)}/mo savings · {numberFormat(scenarioImpact.monthlyCo2Saved, 0)} kg CO₂ abated
-                    {scenarioImpact.peakShavedKwh > 0 && ` · ${scenarioImpact.peakShavedKwh.toFixed(1)} kW peak shaved`}
-                  </span>
-                </div>
-              )}
-            </div>
-            <div className="ml-scenario-buttons" role="group" aria-label="What-if operational scenarios">
-              <button
-                type="button"
-                className={`ml-scenario-btn ${scenario === 'baseline' ? 'active' : ''}`}
-                onClick={() => setScenario('baseline')}
-              >
-                Baseline ML Model
-              </button>
-              <button
-                type="button"
-                className={`ml-scenario-btn ${scenario === 'lighting' ? 'active' : ''}`}
-                onClick={() => setScenario('lighting')}
-              >
-                Smart Corridor Dimming (-22% 00:00–05:00)
-              </button>
-              <button
-                type="button"
-                className={`ml-scenario-btn ${scenario === 'solar_expand' ? 'active' : ''}`}
-                onClick={() => setScenario('solar_expand')}
-              >
-                Rooftop Solar Expansion (+50% PV)
-              </button>
-              <button
-                type="button"
-                className={`ml-scenario-btn ${scenario === 'pump_shift' ? 'active' : ''}`}
-                onClick={() => setScenario('pump_shift')}
-              >
-                Booster Pump Peak-Shifting (Solar Hours)
-              </button>
-            </div>
-          </div>
-        )}
-
-        {error && (
-          <div className="estate-notice error" role="alert">
-            <span>{error}</span>
-          </div>
-        )}
-
-        {loading ? (
-          <div className="data-status" role="status">
-            <LoaderCircle size={18} className="spin" /> Generating machine learning predictions…
-          </div>
-        ) : forecast ? (
-          <MLForecastChart
-            data={simulatedSeries}
-            viewMode={viewMode}
-            showConfidence={showConfidence}
+            <div className="kpi-note">{detail}</div>
+          </article>
+        ))}
+      </div>
+      <Panel
+        className="forecast-plot"
+        title="Hourly forecast"
+        subtitle={data[0].label + ' – ' + data.at(-1).label + ' SGT'}
+        action={
+          <Switch
+            label="Energy mode"
+            value={mode}
+            onChange={setMode}
+            options={{ all: 'All', demand: 'Load', solar: 'Solar', grid: 'Grid' }}
           />
-        ) : null}
-      </section>
-
-      {/* Model Context & Operation Insights Grid */}
-      {forecast && (
-        <div className="estate-grid ml-bottom-grid">
-          <section className="panel">
-            <div className="panel-heading">
-              <div>
-                <h2>Predictive Operational Insights</h2>
-                <p>Derived recommendations for Town Council operations</p>
-              </div>
-              <Lightbulb size={19} className="muted" />
-            </div>
-
-            <div className="ml-insights-list">
-              <div className="ml-insight-item">
-                <span className="insight-badge peak"><Clock size={15} /></span>
-                <div>
-                  <strong>Peak Demand Window ({forecast.summary.peak_demand_hour} SGT)</strong>
-                  <p>
-                    Anticipated evening surge reaching {forecast.summary.peak_demand_kwh} kWh across corridor lighting and lift banks. Ensure non-essential water transfer pumping is scheduled before 18:00 to shave peak tariff charges.
-                  </p>
-                </div>
-              </div>
-
-              <div className="ml-insight-item">
-                <span className="insight-badge solar"><Sun size={15} /></span>
-                <div>
-                  <strong>Solar Peak & Self-Consumption ({forecast.summary.peak_solar_hour} SGT)</strong>
-                  <p>
-                    Solar generation is forecast to reach {forecast.summary.peak_solar_kwh} kWh, offsetting up to {forecast.summary.self_consumption_rate}% of midday building elevator and booster pump load.
-                  </p>
-                </div>
-              </div>
-
-              <div className="ml-insight-item">
-                <span className="insight-badge efficiency"><Zap size={15} /></span>
-                <div>
-                  <strong>Tariff Cost Optimization</strong>
-                  <p>
-                    Forecasted total net grid import is {numberFormat(forecast.summary.net_grid_kwh)} kWh (approx S${numberFormat(forecast.summary.net_grid_kwh * tariff, 2)} at benchmark tariff). Smart load-shifting can yield estimated 8-12% monthly reductions.
-                  </p>
-                </div>
-              </div>
-            </div>
-          </section>
-
-          <section className="panel">
-            <div className="panel-heading">
-              <div>
-                <h2>ML Model Architecture & Verification</h2>
-                <p>Feature pipeline and statistical boundaries</p>
-              </div>
-              <Layers size={19} className="muted" />
-            </div>
-
-            <dl className="estate-assumptions ml-model-specs">
-              <div>
-                <dt>Predictive Algorithm</dt>
-                <dd><strong>{forecast.model_info.algorithm}</strong></dd>
-              </div>
-              <div>
-                <dt>Evaluation Metrics (Test Split)</dt>
-                <dd>Demand MAE: {forecast.metrics.demand_mae} kWh · RMSE: {forecast.metrics.demand_rmse} kWh · MAPE: {forecast.metrics.demand_mape}%</dd>
-              </div>
-              <div>
-                <dt>Confidence Bounds</dt>
-                <dd>{forecast.model_info.confidence_interval} (Heteroscedastic quantile regression)</dd>
-              </div>
-              <div>
-                <dt>Feature Engineering</dt>
-                <dd className="ml-features-tags">
-                  {forecast.model_info.features_used.map(f => (
-                    <span key={f} className="ml-feat-tag">{f}</span>
-                  ))}
-                </dd>
-              </div>
-              <div>
-                <dt>Training Dataset</dt>
-                <dd>{forecast.model_info.training_window}</dd>
-              </div>
-            </dl>
-          </section>
+        }
+      >
+        <div className="scenario-controls">
+          <Switch
+            label="What-if scenarios"
+            value={scenario}
+            onChange={setScenario}
+            options={Object.fromEntries(Object.entries(scenarios).map(([k, v]) => [k, v[0]]))}
+          />
+          {realBounds && (
+            <label>
+              <input type="checkbox" checked={bounds} onChange={(event) => setBounds(event.target.checked)} />{' '}
+              Model bounds
+            </label>
+          )}
+          <p>{scenarios[scenario][1]}</p>
+          {scenario !== 'baseline' && (
+            <strong role="status">
+              {number(Math.abs(saved), 2)} kWh {saved < 0 ? 'more' : 'less'} grid energy ·{' '}
+              {money(Math.abs(saved) * policy.tariff)} {saved < 0 ? 'extra cost' : 'saved'} ·{' '}
+              {number(Math.abs(saved) * policy.gridFactor, 2)} kg CO₂ {saved < 0 ? 'added' : 'avoided'} over{' '}
+              {data.length} hours
+            </strong>
+          )}
         </div>
+        <MLForecastChart data={data} viewMode={mode} showConfidence={realBounds && bounds} />
+      </Panel>
+      <div className="estate-grid forecast-notes">
+        <Panel title="Peak hours">
+          <p>
+            Common load peaks at <b>{number(summary.peakLoad.predicted_demand, 2)} kWh</b> on{' '}
+            {summary.peakLoad.label} SGT.
+          </p>
+          {summary.solar > 0 && (
+            <p>
+              Solar generation peaks at <b>{number(summary.peakSolar.predicted_solar, 2)} kWh</b> on{' '}
+              {summary.peakSolar.label} SGT. Across the period, {number(summary.used, 2)} kWh is used on site.
+            </p>
+          )}
+          <p>
+            Grid imports use the difference between load and solar for each block and hour. Exports earn no
+            credit in this scenario.
+          </p>
+        </Panel>
+        <Panel title="Forecast method">
+          <p>
+            <strong>{modelNames[forecast.model_type] ?? forecast.model_type}</strong> ·{' '}
+            {forecast.blocks.length} {forecast.blocks.length === 1 ? 'block' : 'blocks'}
+          </p>
+          {forecast.degraded ? (
+            <p>
+              Each hour uses the mean of matching complete hours from 14 days of simulated readings. Both days
+              of the 48-hour view repeat the same profile.
+            </p>
+          ) : (
+            <>
+              <p>Mean absolute error per block on held-out readings</p>
+              <p>
+                Load {number(forecast.summary.average_load_mae, 2)} kWh · Solar{' '}
+                {number(forecast.summary.average_solar_mae, 2)} kWh
+              </p>
+              <p>
+                Bounds sum the per-block 90% model limits and apply only to the baseline. They do not measure
+                overall forecast confidence.
+              </p>
+            </>
+          )}
+        </Panel>
+      </div>
+    </>
+  );
+}
+
+export default function MLForecastView({ town, block, policy }) {
+  const [hours, setHours] = useState('24');
+  const [mode, setMode] = useState('all');
+  const [scenario, setScenario] = useState('baseline');
+  const [revision, setRevision] = useState(0);
+  const [result, setResult] = useState(null);
+  const key = JSON.stringify([town, block, hours, revision]);
+  useEffect(() => {
+    const request = new AbortController();
+    const timeout = setTimeout(() => request.abort(), 45000);
+    let active = true;
+    fetchMLForecast(town, block, hours, request.signal)
+      .then((data) => {
+        if (!data?.blocks?.length || data.blocks.some((b) => b.hourly?.length !== Number(hours)))
+          throw new Error('No complete forecast for this selection.');
+        if (active) setResult({ key, data });
+      })
+      .catch((error) => {
+        if (active)
+          setResult({
+            key,
+            error: request.signal.aborted
+              ? 'The forecast took too long. Try a smaller selection.'
+              : error.message,
+          });
+      })
+      .finally(() => clearTimeout(timeout));
+    return () => {
+      active = false;
+      clearTimeout(timeout);
+      request.abort();
+    };
+  }, [key, town, block, hours]);
+  const loading = result?.key !== key;
+  const forecast = loading ? null : result.data;
+  return (
+    <div className="forecast-view">
+      <div className="forecast-toolbar">
+        <Switch
+          label="Forecast horizon"
+          value={hours}
+          onChange={setHours}
+          options={{ 24: '24 hours', 48: '48 hours' }}
+        />
+        <button
+          className="icon-button bordered"
+          title="Refresh forecast"
+          aria-label="Refresh forecast"
+          disabled={loading}
+          onClick={() => setRevision((v) => v + 1)}
+        >
+          <RefreshCw size={16} className={loading ? 'spin' : ''} />
+        </button>
+        {forecast?.degraded && (
+          <span role="status">
+            <CircleHelp size={16} />
+            Live model unavailable. Showing historical hourly averages.
+          </span>
+        )}
+      </div>
+      {loading ? (
+        <div className="data-status" role="status">
+          <LoaderCircle size={18} className="spin" />
+          Preparing the forecast…
+        </div>
+      ) : result.error ? (
+        <div className="estate-notice error" role="alert">
+          <span>{result.error}</span>
+          <button className="button secondary" onClick={() => setRevision((v) => v + 1)}>
+            Retry
+          </button>
+        </div>
+      ) : (
+        <Results {...{ forecast, policy, mode, setMode, scenario, setScenario }} />
       )}
     </div>
   );

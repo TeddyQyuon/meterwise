@@ -283,10 +283,17 @@ def overview(db, access, query):
 def handle_estate(db, access, path, method, query, body):
     workspace = access["workspace_id"]
     if path == "/api/estate/ml/forecast" and method in ("GET", "POST"):
-        from .ml.service import get_ml_forecast
+        try:
+            from .ml.service import get_ml_forecast
+        except (ImportError, OSError):
+            from .profile import hourly_profile
+            return json_response(hourly_profile(db, access, query, body))
         return json_response(get_ml_forecast(db, access, query, body))
     if path == "/api/estate/ml/anomalies" and method in ("GET", "POST"):
-        from .ml.service import get_ml_anomalies
+        try:
+            from .ml.service import get_ml_anomalies
+        except (ImportError, OSError):
+            return json_response({"degraded": True, "reason": "Live detection is unavailable on this host."})
         return json_response(get_ml_anomalies(db, access, query, body))
     if path == "/api/estate/overview" and method == "GET":
         return json_response(overview(db, access, query))
@@ -300,6 +307,8 @@ def handle_estate(db, access, path, method, query, body):
         if method == "POST":
             require_manager(access, True)
             block_id = required_text(body.get("id"), "Block ID", 2, 24).upper()
+            if any(b["id"] == block_id for b in all_blocks):
+                raise ApiError(409, "This block ID is already registered. Choose another ID.")
             town = required_text(body.get("town"), "Town", 2, 60)
             block_no = required_text(body.get("block"), "Block number", 1, 20)
             street = required_text(body.get("street"), "Street name", 3, 120).upper()
@@ -309,16 +318,19 @@ def handle_estate(db, access, path, method, query, body):
             if not (1 <= units <= 2000 and 1 <= floors <= 100 and 1950 <= completed <= 2035):
                 raise ApiError(400, "Provide valid units (1–2000), floors (1–100), and completion year.")
             db.run(
-                "INSERT OR REPLACE INTO estate_blocks (key,workspace_id,id,town,block,street,units,floors,completed,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO estate_blocks (key,workspace_id,id,town,block,street,units,floors,completed,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
                 [f"{workspace}|{block_id}", workspace, block_id, town, block_no, street, units, floors, completed, iso(now())],
             )
             return json_response({"id": block_id, "town": town, "block": block_no, "street": street, "units": units, "floors": floors, "completed": completed}, 201)
     if path == "/api/estate/meters":
         if method == "GET":
-            return json_response(all_meters)
+            allowed = {b["id"] for b in permitted_blocks(access["role"], all_blocks, access.get("permitted_town"))}
+            return json_response([m for m in all_meters if m["block_id"] in allowed])
         if method == "POST":
             require_manager(access, True)
             meter_id = required_text(body.get("id"), "Meter ID", 3, 40).upper()
+            if any(m["id"] == meter_id for m in all_meters):
+                raise ApiError(409, "This meter ID is already registered. Choose another ID.")
             block_id = required_text(body.get("blockId"), "Block ID", 2, 24)
             block_obj = next((b for b in all_blocks if b["id"] == block_id), None)
             if not block_obj:
@@ -334,7 +346,7 @@ def handle_estate(db, access, path, method, query, body):
                 raise ApiError(400, "Provide a valid threshold, reading mode, and multiplier.")
             location = f'Blk {block_obj["block"]} {block_obj["street"]}'
             db.run(
-                "INSERT OR REPLACE INTO estate_meters (key,workspace_id,id,name,block_id,service,tenant_id,location,interval_minutes,threshold_kwh,reading_mode,multiplier,last_register_value) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO estate_meters (key,workspace_id,id,name,block_id,service,tenant_id,location,interval_minutes,threshold_kwh,reading_mode,multiplier,last_register_value) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 [f"{workspace}|{meter_id}", workspace, meter_id, name, block_id, service, block_obj["town"], location, 60, threshold, reading_mode, multiplier, None],
             )
             return json_response({"id": meter_id, "name": name, "block_id": block_id, "service": service, "threshold_kwh": threshold, "reading_mode": reading_mode, "multiplier": multiplier}, 201)

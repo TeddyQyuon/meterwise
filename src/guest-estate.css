@@ -9,3 +9,19 @@
 .guest-estate summary { cursor: pointer; font-weight: 600; padding: .5rem 0; }
 .guest-estate table { width: 100%; font-size: .9rem; font-variant-numeric: tabular-nums; text-align: right; }
 .guest-estate th, .guest-estate td { padding: .35rem; border-bottom: 1px solid #dbe5de; }
+.guest-estate header strong, .guest-key, .guest-key span { display:flex; align-items:center; gap:7px }
+.guest-estate header strong { font-size:20px; letter-spacing:-.045em; color:#0b654f }
+.guest-estate .panel { box-shadow:0 4px 18px #17382d08; border-radius:16px; min-width:0 }
+.guest-estate .panel-heading { padding:0 }
+.guest-key { gap:16px; flex-wrap:wrap; font-size:13px; margin:12px 0; color:#425e52 }
+.guest-key i { width:10px; height:10px; border-radius:50% }
+.guest-estate summary { color:#076c54; padding-block:14px }
+@media(max-width:520px) {
+  .guest-estate header { gap:6px }
+  .guest-estate header strong { font-size:17px; gap:3px }
+  .guest-estate header .button { padding:8px; font-size:12px }
+  .guest-estate select { width:100%; font-size:16px }
+  .guest-estate .guest-key { gap:9px; font-size:11px }
+  .guest-estate .guest-key span { gap:4px }
+  .guest-estate .guest-key i { width:7px; height:7px }
+}

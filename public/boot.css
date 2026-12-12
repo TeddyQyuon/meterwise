@@ -383,3 +383,8 @@
 .mw-boot-meta > span:first-child { flex:1; }
 @keyframes mw-boot-loading { from { transform: translateX(-110%); } to { transform: translateX(390%); } }
 @media(prefers-reduced-motion:reduce) { .mw-boot-track .mw-boot-indeterminate { animation:none; } }
+
+.mw-boot { background:#f4f8f6; font-family:'DM Sans Variable','Segoe UI',sans-serif }
+.mw-boot-mark { background:#103c34; color:#c4f288 }
+.mw-boot-card { border-radius:16px; box-shadow:0 4px 18px #17382d08 }
+.mw-boot-card .button { margin-top:16px }

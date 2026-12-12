@@ -15,7 +15,7 @@ An AI-assisted personal project by Wai Yan Hpone Lat, covering the estate worksp
 - Preview CSV imports and track maintenance work-order changes.
 - Compare clearly labelled example insights and export reports.
 
-Operational readings, maintenance records and example scenarios are simulated. The hosted ML service remains unavailable; demonstration insights are labelled. The project is not affiliated with HDB, a Town Council or the Singapore Government, and makes no commercial or verified emissions-accounting claim.
+Operational readings, maintenance records and example scenarios are simulated. When the optional ML stack is unavailable, forecasts use the mean for each matching hour from the 14-day history and anomaly examples are labelled. Only complete block-hours contribute to that baseline. The project is not affiliated with HDB, a Town Council or the Singapore Government, and makes no commercial or verified emissions-accounting claim.
 
 ## Stack
 
@@ -39,6 +39,7 @@ Vite serves `http://localhost:5173` and proxies `/api` to FastAPI on port 3001. 
 
 ```bash
 npm test
+node --test tests/js/*.test.js
 npm run build
 npm run check:backend
 ```

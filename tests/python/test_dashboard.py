@@ -30,3 +30,32 @@ def test_town_limits_forecast_and_anomalies(client):
     cases = client.get("/api/estate/ml/anomalies?town=Bishan").json()
     assert all(a["town"] == "Bishan" for a in cases["anomalies"])
     assert client.get("/api/estate/ml/forecast?town=Bishan&block=B01").status_code == 404
+
+
+def test_optional_profile_is_scoped_and_distinguishes_days(client, monkeypatch):
+    import sys
+
+    monkeypatch.setitem(sys.modules, "backend.ml.service", None)
+    path = "/api/estate/ml/forecast"
+    data = client.get(path + "?town=Bishan&horizon_hours=48").json()
+    assert data["degraded"] and data["model_type"] == "hourly_profile"
+    assert {b["block_id"] for b in data["blocks"]} == {"B03", "B04"}
+    hours = data["blocks"][0]["hourly"]
+    assert len({p["timestamp"] for p in hours}) == 48
+    assert hours[0]["hour"] == hours[24]["hour"] == 0
+    assert hours[0]["predicted_load_kwh"] > 0
+    assert hours[0]["predicted_solar_kwh"] == 0
+    assert client.get(path + "?horizon_hours=0").status_code == 400
+    assert client.get("/api/estate/ml/anomalies").json()["degraded"]
+    client.post("/api/session?view=estate", json={"role": "tenant"})
+    assert client.get(path + "?town=Bishan").status_code == 404
+    assert client.get(path + "?block=B03").status_code == 404
+    assert len(client.get(path).json()["blocks"]) == 2
+
+
+def test_add_controls_protect_existing_ids_and_viewer_inventory(client):
+    assert client.post("/api/estate/blocks", json={"id": "B01"}).status_code == 409
+    assert client.post("/api/estate/meters", json={"id": "B01-LIGHTING"}).status_code == 409
+    client.post("/api/session?view=estate", json={"role": "tenant"})
+    meters = client.get("/api/estate/meters").json()
+    assert {m["block_id"] for m in meters} == {"B01", "B02"}

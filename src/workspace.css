@@ -346,3 +346,44 @@ body:has(.app-shell,.guest-estate) .portfolio-demo-notice a { color:#c9f7c2!impo
 @media(prefers-reduced-motion:reduce) {
   .estate-app *, .mw-boot-track .mw-boot-indeterminate { transition:none!important; animation:none!important }
 }
+
+.forecast-toolbar,.scenario-controls,.forecast-toolbar span,.forecast-plot .series-key>span,.scenario-controls label { display:flex; align-items:center; gap:9px }
+.forecast-toolbar,.scenario-controls { flex-wrap:wrap; color:#496159; margin-bottom:var(--gap); font-size:13px }
+.forecast-toolbar .chart-tabs { background:#e7eeeb }
+.estate-app .forecast-toolbar .icon-button { height:36px; min-height:36px; min-width:36px }
+.forecast-toolbar span { color:#865815; margin-left:auto; font-size:12.5px }
+.scenario-controls { padding:10px var(--inset); padding-top:0 }
+.scenario-controls .chart-tabs { flex-wrap:wrap }
+.scenario-controls p { width:100% }
+.scenario-controls strong { font-weight:620; color:#0c745b }
+.scenario-controls label { margin-left:auto }
+.forecast-plot .series-key>span { margin-left:0 }
+.forecast-plot .series-key>span:last-child { margin-left:auto }
+.forecast-plot .trend-plot { height:clamp(235px,23vw,365px) }
+.forecast-plot summary { padding:16px var(--inset); font-size:13px }
+.forecast-notes { margin-top:var(--gap) }
+.forecast-notes p { font-size:13.5px; color:#50615b; line-height:1.65; padding:0 var(--inset) 16px }
+@media(max-width:680px) {
+  .scenario-controls .chart-tabs { display:grid; grid-template-columns:1fr 1fr; width:100% }
+  .forecast-plot .series-key { gap:10px; padding-bottom:9px }
+  .forecast-plot .series-key>span { gap:5px; font-size:11px }
+  .forecast-plot .series-key>span:last-child { display:none }
+  .forecast-toolbar span { margin-left:0 }
+}
+
+.estate-app .role-button[aria-pressed=true] { color:#075940; background:#dcf5e7 }
+.estate-app .demo-status b { display:none }
+.estate-app .estate-upload input[type=file] { display:block; min-width:0; width:100%; padding:9px; background:#fff; border:1px solid var(--border) }
+.file-alternative { font-size:13px; color:#56766a }
+.estate-app .estate-upload { padding:20px; margin:0 var(--inset) 18px }
+.estate-app .estate-preview { margin:0 var(--inset) 20px }
+.estate-app .estate-preview p { font-size:13px; line-height:1.6; color:#70501b; margin:8px 0 }
+.estate-app .estate-preview .preview-stats { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px }
+.estate-app .estate-preview .preview-stats>div { padding:10px }
+@media(max-width:680px) {
+  .estate-app .demo-status { display:flex; flex-direction:column; align-items:flex-start; color:#61736e; font-size:10px; line-height:1.25; gap:1px; padding:2px; background:transparent }
+  .estate-app .demo-status i { display:none }
+  .estate-app .demo-status b { display:block; color:#123c33; font-size:16px; letter-spacing:-.05em }
+  .estate-app .estate-upload { padding:15px 10px }
+  .estate-app .estate-upload input::file-selector-button { padding:8px 5px; margin-right:5px }
+}
