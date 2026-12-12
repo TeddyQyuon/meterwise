@@ -135,3 +135,26 @@ def test_local_proxy_allowlist_is_explicit_and_disabled_in_vercel(db, monkeypatc
         assert browser.post("/api/session", json={"role": "manager"}, headers={"Origin": local + ".evil.test"}).status_code == 403
         monkeypatch.setenv("VERCEL", "1")
         assert browser.post("/api/session", json={"role": "manager"}, headers={"Origin": local}).status_code == 403
+
+
+def test_full_estate_recycles_only_expired_unmodified_demo(db):
+    endpoint = "/api/session?view=estate&bootstrap=1"
+    with TestClient(create_app(db, workspace_limit=1), base_url=ORIGIN, headers={"Origin": ORIGIN}) as browser:
+        assert browser.post(endpoint, json={"role": "manager"}).status_code == 200
+        original = db.all("SELECT id FROM workspaces")[0]["id"]
+        browser.cookies.clear()
+        db.run("UPDATE workspaces SET created_at='2020-01-01T00:00:00.000Z'")
+        assert browser.post(endpoint, json={"role": "manager"}).status_code == 503
+        db.run("UPDATE sessions SET expires_at=0")
+        db.run("INSERT INTO estate_imports VALUES (?,?,?,?,?,?,?)", ["test", original, "demo.csv", 1, 0, 0, "2020"])
+        assert browser.post(endpoint, json={"role": "manager"}).status_code == 503
+        assert db.all("SELECT id FROM workspaces") == [{"id": original}]
+        assert db.all("SELECT 1 FROM estate_readings WHERE workspace_id=? LIMIT 1", [original])
+        db.run("DELETE FROM estate_imports WHERE id='test'")
+        response = browser.post(endpoint, json={"role": "manager"})
+        assert response.status_code == 200
+        assert response.json()["overview"]["blocks"]
+        assert browser.get(endpoint).status_code == 200
+        assert len(db.all("SELECT id FROM workspaces")) == 1
+        for table in ("estate_readings", "estate_state", "sessions"):
+            assert not db.all(f"SELECT 1 FROM {table} WHERE workspace_id=?", [original])

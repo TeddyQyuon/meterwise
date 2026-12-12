@@ -32,12 +32,7 @@ export function bootstrapEstate() {
     bootstrapRequest = estateApi('/session?view=estate&bootstrap=1')
       .catch(async error => {
         if (!(error instanceof RequestError) || error.status !== 401) throw error;
-        try {
-          return await estateApi('/session?view=estate&bootstrap=1', postEstate({role:'manager'}));
-        } catch (provisionError) {
-          if (provisionError.status === 503) return {guestPreview: true};
-          throw provisionError;
-        }
+        return estateApi('/session?view=estate&bootstrap=1', postEstate({role:'manager'}));
       }).finally(() => { bootstrapRequest = undefined; });
   }
   return bootstrapRequest;

@@ -39,9 +39,34 @@ def reading_statements(rows, workspace, table):
 def provision_workspace(db, workspace, limit=100):
     if db.all("SELECT id FROM workspaces WHERE id=?", [workspace]):
         return True
-    db.run("INSERT OR IGNORE INTO workspaces (id,name,tariff,seeded,created_at) "
-           "SELECT ?,?,?,?,? WHERE (SELECT COUNT(*) FROM workspaces)<?",
-           [workspace, "Harbour One", 0.285, 0, iso(now()), limit])
+    current = now()
+    insert = ("INSERT OR IGNORE INTO workspaces (id,name,tariff,seeded,created_at) "
+              "SELECT ?,?,?,?,? WHERE (SELECT COUNT(*) FROM workspaces)<?",
+              [workspace, "Harbour One", 0.285, 0, iso(current), limit])
+    if db.run(*insert)["changes"]:
+        return True
+
+    # At capacity, recycle only a seven-day-old anonymous estate seed. Never
+    # touch building demos, active sessions, organizations or user changes.
+    if limit > 0:
+        protected = ("org_members", "api_keys", "workspace_policies", "estate_blocks",
+                     "estate_meters", "contractor_teams", "estate_imports", "estate_orders",
+                     "estate_events", "imports", "meters", "tenants", "alerts", "notes", "readings")
+        guards = "".join(f" AND NOT EXISTS (SELECT 1 FROM {table} WHERE workspace_id=w.id)"
+                         for table in protected)
+        # Each statement sees the same oldest eligible ID until the final
+        # parent delete. BEGIN IMMEDIATE prevents concurrent writes in between.
+        candidate = (
+            "SELECT w.id FROM workspaces w WHERE length(w.id)=24 AND w.id NOT GLOB '*[^0-9a-f]*' "
+            "AND w.seeded=0 AND w.name='Harbour One' AND w.tariff=0.285 AND w.created_at<? "
+            "AND NOT EXISTS (SELECT 1 FROM sessions WHERE workspace_id=w.id AND expires_at>?) "
+            "AND NOT EXISTS (SELECT 1 FROM workspaces WHERE id=?)" + guards +
+            " ORDER BY w.created_at,w.id LIMIT 1"
+        )
+        params = [iso(current - timedelta(days=7)), int(current.timestamp() * 1000), workspace]
+        cleanup = [(f"DELETE FROM {table} WHERE workspace_id=({candidate})", params)
+                   for table in ("sessions", "estate_readings", "estate_state")]
+        db.batch([*cleanup, (f"DELETE FROM workspaces WHERE id=({candidate})", params), insert])
     return bool(db.all("SELECT id FROM workspaces WHERE id=?", [workspace]))
 
 
