@@ -127,7 +127,7 @@ def create_app(database=None, workspace_limit=100, trusted_origins=()):
             if role not in ("manager", "tenant"):
                 raise ApiError(400, "Choose a manager or tenant demo view.")
             if not provision_workspace(db, workspace, workspace_limit):
-                raise ApiError(503, "The demo is at capacity. Please contact the portfolio owner.")
+                raise ApiError(503, "All demo workspaces are in use. Try again later or browse the guest forecast.")
             estate_view = request.query_params.get("view") == "estate"
             if not estate_view:
                 ensure_workspace(db, workspace)
