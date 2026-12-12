@@ -72,30 +72,31 @@ export default function MLAnomalyPanel({
       <div className="panel-heading">
         <div>
           <h2>
-            {degraded ? 'Anomaly Detection' : 'Intelligent Anomaly Detection'}
+            {degraded ? 'Anomaly Detection' : 'Meter anomalies'}
             {degraded
               ? <span className="ml-tag warning"><WifiOff size={13} /> Fallback demo data</span>
-              : <span className="ml-tag"><Sparkles size={13} /> ML Isolation Forest</span>}
+              : <span className="ml-tag"><Sparkles size={13} /> Isolation Forest</span>}
           </h2>
           <p>
             {degraded
               ? 'Built-in demonstration cases, shown because the live model is unavailable'
-              : 'Statistical residual and unsupervised anomaly model with diagnostic root cause hypotheses'}
+              : 'Unusual readings in the selected period. Suggested causes need inspection.'}
           </p>
           
           {/* Service filter chips */}
           <div className="ml-service-filters">
             {[
               {id: 'all', label: 'All Services'},
-              {id: 'pumps', label: 'Water Booster Pumps'},
-              {id: 'lighting', label: 'Common Lighting'},
-              {id: 'lifts', label: 'Lifts & Elevators'},
-              {id: 'solar', label: 'Rooftop Solar PV'},
+              {id: 'pumps', label: 'Water pumps'},
+              {id: 'lighting', label: 'Lighting'},
+              {id: 'lifts', label: 'Lifts'},
+              {id: 'solar', label: 'Solar'},
             ].map(svc => (
               <button
                 key={svc.id}
                 type="button"
                 className={`service-filter-btn ${serviceFilter === svc.id ? 'active' : ''}`}
+                aria-pressed={serviceFilter === svc.id}
                 onClick={() => setServiceFilter(svc.id)}
               >
                 {svc.label}
@@ -106,7 +107,7 @@ export default function MLAnomalyPanel({
 
         <div className="ml-panel-top-actions">
           <div className="estate-status-filters">
-            {['all', 'critical', 'high', 'medium'].map((level) => {
+            {['all', 'critical', 'high', 'medium', 'low'].map((level) => {
               const count = level === 'all'
                 ? anomalies.length
                 : anomalies.filter(a => a.severity === level).length;
@@ -135,7 +136,7 @@ export default function MLAnomalyPanel({
             <strong>Live ML service unavailable</strong>
             <span>
               {degradedReason ? `${degradedReason} ` : ''}
-              The cases below are a built-in demonstration checklist, not fresh detections from your latest readings.
+              These examples use a saved checklist and are independent of the selected dates.
             </span>
           </div>
         </div>
@@ -171,7 +172,7 @@ export default function MLAnomalyPanel({
                       </span>
                       {excessCost && (
                         <span className="impact-badge">
-                          Est. +S${excessCost} waste · +{excessCo2} kg CO₂
+                          Grid equivalent S${excessCost} · {excessCo2} kg CO₂
                         </span>
                       )}
                     </div>
@@ -247,7 +248,7 @@ export default function MLAnomalyPanel({
         <span>
           {degraded
             ? 'Fallback mode: the live anomaly model did not respond, so MeterWise is showing its seeded demonstration cases. Treat these as examples, not current findings.'
-            : 'ML anomaly engine uses Scikit-Learn Isolation Forest ($n=150$) and robust residual Z-scores. Detected anomalies can be converted into tracked maintenance work orders with full audit history.'}
+            : 'Isolation Forest flags unusual patterns. Review the readings before opening an inspection.'}
         </span>
         <button type="button" className="text-button" onClick={onOpenOrders}>
           Open maintenance queue <ChevronRight size={14} />

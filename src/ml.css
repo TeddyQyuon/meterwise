@@ -605,3 +605,19 @@
     max-width: 100%;
   }
 }
+
+.estate-app .anomaly-body-col { min-width:0; overflow-wrap:anywhere }
+.estate-app .ml-panel-top-actions .estate-status-filters { padding:0; margin:0 }
+.estate-app .ml-anomaly-panel .panel-note { flex-wrap:wrap }
+.estate-app .ml-anomaly-panel .panel-note>span { flex:1; min-width:min(240px,90%) }
+.estate-app .ml-anomaly-panel .badge.demo { display:inline-flex }
+@media(max-width:680px) {
+  #estate-insight-details .ml-anomaly-panel { border:none; border-radius:0; margin:0; box-shadow:none }
+  #estate-insight-details :is(.panel-heading,.ml-anomaly-list,.panel-note) { padding-inline:0 }
+  #estate-insight-details .anomaly-icon-col { display:none }
+  #estate-insight-details .ml-anomaly-item { padding-left:0; border-left:0 }
+  #estate-insight-details .ml-degraded-panel { margin-inline:0 }
+  #estate-insight-details .service-filter-btn { min-height:36px }
+  #estate-insight-details .ml-anomaly-panel h2 { display:flex; flex-wrap:wrap; align-items:center; gap:6px }
+  #estate-insight-details .ml-tag { margin:0 }
+}
