@@ -1,6 +1,7 @@
 """Unit and integration tests for ML energy demand and rooftop solar forecasting."""
 import math
 from datetime import datetime, timedelta, timezone
+
 import numpy as np
 import pandas as pd
 import pytest

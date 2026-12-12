@@ -141,7 +141,7 @@ def create_app(database=None, workspace_limit=100, trusted_origins=()):
                    [sha256(token), workspace, role, access["tenant_id"], time + 604800000])
             session_data = {"role": role, "tenantId": access["tenant_id"]} if estate_view else session_info(db, access)
             if estate_view and request.query_params.get("bootstrap") == "1":
-                session_data.update(overview=overview(db, access, {}), authInfo={"isDemo": True, "role": role})
+                session_data.update(overview=overview(db, access, {"resolution": request.query_params.get("resolution")}), authInfo={"isDemo": True, "role": role})
             response = json_response(session_data)
             response.set_cookie("mw_session", token, max_age=604800, httponly=True, samesite="lax", secure=secure)
             if request.cookies.get("mw_workspace"):
@@ -188,7 +188,7 @@ def create_app(database=None, workspace_limit=100, trusted_origins=()):
         if path == "/api/session" and method == "GET" and request.query_params.get("view") == "estate":
             session_data = {"role": access["role"], "tenantId": access["tenant_id"], "isDemo": access["is_demo"], "orgName": access.get("org_name")}
             if request.query_params.get("bootstrap") == "1":
-                session_data.update(overview=overview(db, access, {}), authInfo={
+                session_data.update(overview=overview(db, access, {"resolution": request.query_params.get("resolution")}), authInfo={
                     "isDemo": access["is_demo"], "orgName": access.get("org_name"),
                     "actorName": access.get("actor_name"), "role": access["role"],
                 })

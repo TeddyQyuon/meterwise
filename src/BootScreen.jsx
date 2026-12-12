@@ -49,12 +49,11 @@ export default function BootScreen({
               </div>
 
               <p className="mw-boot-note">
-                First visit only: MeterWise generates about 8,000 synthetic meter readings for your own workspace.
-                Later visits load much faster.
+                On your first visit, MeterWise prepares about 8,000 simulated readings. You can explore a saved forecast while you wait.
               </p>
             </>
           )}
-          <a className="button secondary" href="?guest=1">Browse the read-only guest forecast</a>
+          <a className="button secondary" href="?guest=1">View guest forecast</a>
         </section>
 
         {!error && (

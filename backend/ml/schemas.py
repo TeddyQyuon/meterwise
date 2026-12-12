@@ -1,5 +1,6 @@
 """Pydantic schemas for Estate ML forecasting and anomaly detection."""
 from typing import Dict, List, Literal, Optional
+
 from pydantic import BaseModel, Field
 
 

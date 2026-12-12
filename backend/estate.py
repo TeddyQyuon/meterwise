@@ -122,7 +122,7 @@ def permitted_blocks(role, blocks=None, permitted_town=None):
     return [block for block in all_blocks if block["town"] == target_town]
 
 
-def energy_balance(readings, meters, start_day, end_day):
+def energy_balance(readings, meters, start_day, end_day, *, hourly=None):
     groups = {}
     for meter in meters:
         groups.setdefault(meter["block_id"], []).append(meter)
@@ -132,8 +132,14 @@ def energy_balance(readings, meters, start_day, end_day):
               if start_iso <= row["recorded_at"] < end_iso}
     load = solar = grid = consumed = exported = received = 0
     expected = int((end - start).total_seconds() / 3600) * len(meters)
+    if hourly is not None:
+        for offset in range(int((end - start).total_seconds() / 3600)):
+            moment = start + timedelta(hours=offset)
+            hourly.append({"date": moment.date().isoformat(), "hour": moment.hour,
+                           "load": 0, "solar": 0, "grid": 0 if meters else None, "received": 0})
     for assets in groups.values():
         time = start
+        offset = 0
         while time < end:
             timestamp, interval_load, interval_solar, count = iso(time), 0, 0, 0
             for meter in assets:
@@ -152,7 +158,22 @@ def energy_balance(readings, meters, start_day, end_day):
                 grid += max(0, interval_load - interval_solar)
                 consumed += min(interval_load, interval_solar)
                 exported += max(0, interval_solar - interval_load)
+            if hourly is not None:
+                point = hourly[offset]
+                point["load"] += interval_load
+                point["solar"] += interval_solar
+                point["received"] += count
+                if count != len(assets):
+                    point["grid"] = None
+                elif point["grid"] is not None:
+                    point["grid"] += max(0, interval_load - interval_solar)
+                offset += 1
             time += timedelta(hours=1)
+    if hourly is not None:
+        for point in hourly:
+            for field in ("load", "solar", "grid"):
+                if point[field] is not None:
+                    point[field] = rounded(point[field])
     complete = expected > 0 and received == expected
     return {"load": rounded(load), "solar": rounded(solar), "grid": rounded(grid) if complete else None,
             "selfConsumed": rounded(consumed) if complete else None, "exported": rounded(exported) if complete else None,
@@ -160,9 +181,9 @@ def energy_balance(readings, meters, start_day, end_day):
             "coverage": rounded(received / expected * 100) if expected else 0}
 
 
-def calculate_estate(readings, prior, blocks, meters, start, end, policy=None):
+def calculate_estate(readings, prior, blocks, meters, start, end, policy=None, *, hourly=None):
     active_policy = policy or POLICY
-    balance = energy_balance(readings, meters, start, end)
+    balance = energy_balance(readings, meters, start, end, hourly=hourly)
     days = date_range(start, end)
     previous = energy_balance(prior, meters, add_days(start, -len(days)), add_days(start, -1))
     summaries = []
@@ -238,7 +259,8 @@ def overview(db, access, query):
     boundary = iso(day_start(start))
     readings = [row for row in all_rows if row["recorded_at"] >= boundary]
     prior = [row for row in all_rows if row["recorded_at"] < boundary]
-    calculated = calculate_estate(readings, prior, blocks, meters, start, end, policy)
+    hourly = [] if query.get("resolution") == "hourly" else None
+    calculated = calculate_estate(readings, prior, blocks, meters, start, end, policy, hourly=hourly)
     issues = estate_issues(readings, meters, start, end)
     orders = db.all(f"SELECT {ORDER_COLUMNS} FROM estate_orders WHERE workspace_id=? AND block_id IN ("
                     + ",".join("?" for _ in blocks) + ") ORDER BY created_at DESC LIMIT 100",
@@ -253,6 +275,7 @@ def overview(db, access, query):
             "co2Kg": rounded(balance["grid"] * policy["gridFactor"]) if balance["complete"] else None,
             "change": calculated["change"], "units": sum(block["units"] for block in blocks),
             "openOrders": len(open_orders), "overdueOrders": sum(parse_time(order["due_at"]) < now() for order in open_orders)},
+            **({"hourly": hourly} if hourly is not None else {}),
             "chart": calculated["chart"], "services": calculated["services"], "issues": issues,
             "orders": orders, "policy": policy, "source": SOURCE}
 
@@ -260,10 +283,17 @@ def overview(db, access, query):
 def handle_estate(db, access, path, method, query, body):
     workspace = access["workspace_id"]
     if path == "/api/estate/ml/forecast" and method in ("GET", "POST"):
-        from .ml.service import get_ml_forecast
+        try:
+            from .ml.service import get_ml_forecast
+        except (ImportError, OSError):
+            from .profile import hourly_profile
+            return json_response(hourly_profile(db, access, query, body))
         return json_response(get_ml_forecast(db, access, query, body))
     if path == "/api/estate/ml/anomalies" and method in ("GET", "POST"):
-        from .ml.service import get_ml_anomalies
+        try:
+            from .ml.service import get_ml_anomalies
+        except (ImportError, OSError):
+            return json_response({"degraded": True, "reason": "Live detection is unavailable on this host."})
         return json_response(get_ml_anomalies(db, access, query, body))
     if path == "/api/estate/overview" and method == "GET":
         return json_response(overview(db, access, query))
@@ -277,6 +307,8 @@ def handle_estate(db, access, path, method, query, body):
         if method == "POST":
             require_manager(access, True)
             block_id = required_text(body.get("id"), "Block ID", 2, 24).upper()
+            if any(b["id"] == block_id for b in all_blocks):
+                raise ApiError(409, "This block ID is already registered. Choose another ID.")
             town = required_text(body.get("town"), "Town", 2, 60)
             block_no = required_text(body.get("block"), "Block number", 1, 20)
             street = required_text(body.get("street"), "Street name", 3, 120).upper()
@@ -286,16 +318,19 @@ def handle_estate(db, access, path, method, query, body):
             if not (1 <= units <= 2000 and 1 <= floors <= 100 and 1950 <= completed <= 2035):
                 raise ApiError(400, "Provide valid units (1–2000), floors (1–100), and completion year.")
             db.run(
-                "INSERT OR REPLACE INTO estate_blocks (key,workspace_id,id,town,block,street,units,floors,completed,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO estate_blocks (key,workspace_id,id,town,block,street,units,floors,completed,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
                 [f"{workspace}|{block_id}", workspace, block_id, town, block_no, street, units, floors, completed, iso(now())],
             )
             return json_response({"id": block_id, "town": town, "block": block_no, "street": street, "units": units, "floors": floors, "completed": completed}, 201)
     if path == "/api/estate/meters":
         if method == "GET":
-            return json_response(all_meters)
+            allowed = {b["id"] for b in permitted_blocks(access["role"], all_blocks, access.get("permitted_town"))}
+            return json_response([m for m in all_meters if m["block_id"] in allowed])
         if method == "POST":
             require_manager(access, True)
             meter_id = required_text(body.get("id"), "Meter ID", 3, 40).upper()
+            if any(m["id"] == meter_id for m in all_meters):
+                raise ApiError(409, "This meter ID is already registered. Choose another ID.")
             block_id = required_text(body.get("blockId"), "Block ID", 2, 24)
             block_obj = next((b for b in all_blocks if b["id"] == block_id), None)
             if not block_obj:
@@ -311,7 +346,7 @@ def handle_estate(db, access, path, method, query, body):
                 raise ApiError(400, "Provide a valid threshold, reading mode, and multiplier.")
             location = f'Blk {block_obj["block"]} {block_obj["street"]}'
             db.run(
-                "INSERT OR REPLACE INTO estate_meters (key,workspace_id,id,name,block_id,service,tenant_id,location,interval_minutes,threshold_kwh,reading_mode,multiplier,last_register_value) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO estate_meters (key,workspace_id,id,name,block_id,service,tenant_id,location,interval_minutes,threshold_kwh,reading_mode,multiplier,last_register_value) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 [f"{workspace}|{meter_id}", workspace, meter_id, name, block_id, service, block_obj["town"], location, 60, threshold, reading_mode, multiplier, None],
             )
             return json_response({"id": meter_id, "name": name, "block_id": block_id, "service": service, "threshold_kwh": threshold, "reading_mode": reading_mode, "multiplier": multiplier}, 201)

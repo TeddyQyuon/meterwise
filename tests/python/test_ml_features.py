@@ -1,11 +1,10 @@
 """Comprehensive unit tests for MeterWise time-series and estate feature engineering."""
 import math
 from datetime import datetime, timezone
+
 import numpy as np
 import pandas as pd
-import pytest
 
-from backend.core import SGT
 from backend.ml.features import (
     TimeSeriesFeatureExtractor,
     compute_lag_rolling_features,

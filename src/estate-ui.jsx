@@ -3,7 +3,7 @@ import {X} from 'lucide-react';
 import {dayStart} from '../shared/analytics';
 
 export const number=(value,digits=0)=>new Intl.NumberFormat('en-SG',{maximumFractionDigits:digits}).format(value);
-export const money=(value)=>`S$${number(value,2)}`;
+export const money=(value)=>'S$'+new Intl.NumberFormat('en-SG',{minimumFractionDigits:2,maximumFractionDigits:2}).format(value);
 export const date=(value)=>new Intl.DateTimeFormat('en-SG',{day:'numeric',month:'short',year:'numeric',timeZone:'Asia/Singapore'}).format(new Date(value.length===10?dayStart(value):value));
 export const stamp=(value)=>new Intl.DateTimeFormat('en-SG',{day:'numeric',month:'short',hour:'numeric',minute:'2-digit',timeZone:'Asia/Singapore'}).format(new Date(value));
 export const statusLabel={open:'Open',in_progress:'In progress',completed:'Awaiting verification',verified:'Verified'};

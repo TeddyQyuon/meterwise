@@ -29,10 +29,10 @@ export const postEstate = (body) => ({ method: 'POST', body: JSON.stringify(body
 let bootstrapRequest;
 export function bootstrapEstate() {
   if (!bootstrapRequest) {
-    bootstrapRequest = estateApi('/session?view=estate&bootstrap=1')
+    bootstrapRequest = estateApi('/session?view=estate&bootstrap=1&resolution=hourly')
       .catch(async error => {
         if (!(error instanceof RequestError) || error.status !== 401) throw error;
-        return estateApi('/session?view=estate&bootstrap=1', postEstate({role:'manager'}));
+        return estateApi('/session?view=estate&bootstrap=1&resolution=hourly', postEstate({role:'manager'}));
       }).finally(() => { bootstrapRequest = undefined; });
   }
   return bootstrapRequest;

@@ -1,9 +1,7 @@
 """Integration and security tests for FastAPI Estate ML endpoints and work-order triage."""
 from fastapi.testclient import TestClient
-import pytest
 
 from backend.app import create_app
-from backend.core import sha256
 
 ORIGIN = "https://meterwise.test"
 
@@ -139,6 +137,7 @@ def test_ml_security_csrf_and_unauthenticated(db):
 
         # Cross-origin request without trusted origin is rejected
         cross_res = auth_client.get("/api/estate/ml/forecast", headers={"Origin": "https://malicious-site.com"})
+        assert cross_res.status_code == 200
         # GET is safe method; test mutating POST
         cross_post = auth_client.post(
             "/api/estate/ml/forecast",

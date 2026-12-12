@@ -6,6 +6,7 @@ Exposes:
 With clean typed Pydantic request and response schemas.
 """
 from typing import Optional
+
 from fastapi import APIRouter, Query
 
 from .schemas import (

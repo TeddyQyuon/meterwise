@@ -1,6 +1,5 @@
 """Comprehensive unit tests for estate energy anomaly detection and diagnostic heuristics."""
 from datetime import datetime, timedelta, timezone
-import pytest
 
 from backend.core import SGT, iso
 from backend.estate import BLOCKS, METERS

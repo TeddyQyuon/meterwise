@@ -4,15 +4,12 @@
 - Isolation Forest & contextual residual anomaly detection
 - Clean FastAPI endpoints with Pydantic request/response validation
 """
-from datetime import datetime, timezone
 import numpy as np
 import pandas as pd
 import pytest
 
-from backend.estate import BLOCKS, METERS
-from backend.ml.anomaly import EstateAnomalyDetector
+from backend.estate import BLOCKS
 from backend.ml.features import (
-    TimeSeriesFeatureExtractor,
     compute_lag_rolling_features,
     compute_singapore_weather_proxies,
     extract_datetime_components,

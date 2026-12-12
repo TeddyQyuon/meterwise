@@ -3,20 +3,18 @@
 Bridges the MeterWise database, estate metadata, LightGBM forecasting,
 and Isolation Forest anomaly detection to provide high-performance ML analytics.
 """
-from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
+
 import pandas as pd
 
-from ..core import ApiError, iso, now, parse_time, rounded
+from ..core import ApiError, iso, now, rounded
 from ..estate import ensure_estate, permitted_blocks, workspace_blocks, workspace_estate_meters
 from .anomaly import EstateAnomalyDetector
 from .forecasting import EnergyDemandSolarForecaster
 from .schemas import (
-    AnomalyRequest,
     AnomalyResponse,
     AnomalySummary,
     BlockForecast,
-    ForecastRequest,
     ForecastResponse,
     ForecastSummary,
 )
@@ -55,7 +53,11 @@ def get_ml_forecast(
     if block_param != "all" and not any(b["id"] == block_param for b in permitted):
         raise ApiError(404, "Requested block is not found or not in your permitted area view.")
 
-    target_blocks = [b for b in permitted if (block_param == "all" or b["id"] == block_param)]
+    town = body.get("town") or query.get("town", "all")
+    target_blocks = [b for b in permitted if (block_param == "all" or b["id"] == block_param)
+                     and (town == "all" or b["town"] == town)]
+    if not target_blocks:
+        raise ApiError(404, "No permitted blocks match this selection.")
     target_meters = [m for m in all_meters if any(b["id"] == m["block_id"] for b in target_blocks)]
 
     # Fetch readings for targeted blocks
@@ -118,6 +120,8 @@ def get_ml_forecast(
         load_maes.append(b_forecast.load_metrics.mae)
         solar_maes.append(b_forecast.solar_metrics.mae)
 
+    if len(block_forecasts) != len(target_blocks):
+        raise ApiError(422, "One or more selected blocks have no readings. Choose a block with data.")
     solar_offset = (total_solar / max(total_load, 0.001)) * 100.0
 
     summary = ForecastSummary(
@@ -176,7 +180,11 @@ def get_ml_anomalies(
     if block_param != "all" and not any(b["id"] == block_param for b in permitted):
         raise ApiError(404, "Requested block is not found or not in your permitted area view.")
 
-    target_blocks = [b for b in permitted if (block_param == "all" or b["id"] == block_param)]
+    town = body.get("town") or query.get("town", "all")
+    target_blocks = [b for b in permitted if (block_param == "all" or b["id"] == block_param)
+                     and (town == "all" or b["town"] == town)]
+    if not target_blocks:
+        raise ApiError(404, "No permitted blocks match this selection.")
     target_meters = [m for m in all_meters if any(b["id"] == m["block_id"] for b in target_blocks)]
 
     if service_param != "all":

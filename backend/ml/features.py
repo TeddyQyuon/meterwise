@@ -8,12 +8,13 @@ Features include:
 - HDB block structural metadata: units, floors, building age, units per floor, scaling ratio
 """
 import math
-from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Tuple
+from datetime import datetime
+from typing import Any, Dict, List, Tuple
+
 import numpy as np
 import pandas as pd
 
-from ..core import SGT, parse_time
+from ..core import SGT
 
 
 def extract_datetime_components(dt_series: pd.Series) -> pd.DataFrame:

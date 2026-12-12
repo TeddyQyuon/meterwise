@@ -4,9 +4,9 @@ Uses LightGBM (with HistGradientBoosting fallback) to forecast hourly
 common-area energy load and solar generation for 24-48 hours per HDB block.
 Calculates MAE, RMSE, MAPE, and R-squared evaluation metrics.
 """
-import math
-from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List, Optional, Tuple
+from datetime import timedelta
+from typing import Any, Dict, List, Tuple
+
 import numpy as np
 import pandas as pd
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
@@ -21,7 +21,7 @@ from sklearn.ensemble import HistGradientBoostingRegressor, RandomForestRegresso
 
 from ..core import SGT, iso, rounded
 from .features import TimeSeriesFeatureExtractor
-from .schemas import BlockForecast, ForecastMetrics, ForecastSummary, HourlyForecastPoint
+from .schemas import BlockForecast, ForecastMetrics, HourlyForecastPoint
 
 
 def safe_mape(y_true: np.ndarray, y_pred: np.ndarray, min_threshold: float = 0.5) -> float:
