@@ -154,7 +154,14 @@ function Results({ forecast, policy, mode, setMode, scenario, setScenario }) {
             </p>
           ) : (
             <>
-              <p>Mean absolute error per block on held-out readings</p>
+              {forecast.imputed_readings > 0 && (
+                <p>
+                  The model filled {forecast.imputed_readings} missing{' '}
+                  {forecast.imputed_readings === 1 ? 'reading' : 'readings'} using the same hour one day
+                  earlier. Recorded totals remain unchanged.
+                </p>
+              )}
+              <p>Mean absolute error per block on the test period</p>
               <p>
                 Load {number(forecast.summary.average_load_mae, 2)} kWh · Solar{' '}
                 {number(forecast.summary.average_solar_mae, 2)} kWh

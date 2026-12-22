@@ -59,3 +59,30 @@ def test_add_controls_protect_existing_ids_and_viewer_inventory(client):
     client.post("/api/session?view=estate", json={"role": "tenant"})
     meters = client.get("/api/estate/meters").json()
     assert {m["block_id"] for m in meters} == {"B01", "B02"}
+
+
+def test_model_replaces_isolated_gaps_only_in_training_data(client):
+    forecast = client.get("/api/estate/ml/forecast?block=B05").json()
+    assert forecast["imputed_readings"] == 1
+    assert len(forecast["blocks"][0]["hourly"]) == 24
+    data = client.get("/api/estate/overview?block=B05").json()
+    assert data["metrics"]["expected"] - data["metrics"]["received"] == 1
+    assert data["metrics"]["grid"] is None
+
+
+def test_anomaly_range_uses_singapore_midnight(client, monkeypatch):
+    from backend.core import singapore_date
+    from backend.ml.anomaly import EstateAnomalyDetector
+
+    selected = client.get("/api/estate/overview").json()["to"]
+    seen = []
+
+    def capture(self, readings, **kwargs):
+        seen.extend(readings)
+        return []
+
+    monkeypatch.setattr(EstateAnomalyDetector, "detect_anomalies", capture)
+    response = client.get("/api/estate/ml/anomalies", params={"from": selected, "to": selected, "block": "B03"})
+    assert response.status_code == 200
+    assert len(seen) == 24 * 4
+    assert all(singapore_date(row["recorded_at"]) == selected for row in seen)

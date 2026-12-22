@@ -30,7 +30,6 @@ import {
 import Overview from './Overview';
 import { addDays } from '../shared/analytics';
 import { estateApi, postEstate, bootstrapEstate } from './estate-api';
-import { fetchMLAnomalies } from './ml-api';
 
 const MLForecastView = lazy(() => import('./MLForecastView'));
 const AuthModal = lazy(() => import('./AuthModal'));
@@ -119,10 +118,6 @@ export default function EstateApp() {
     [navOpen, setNavOpen] = useState(false);
   const [newIssue, setNewIssue] = useState(null),
     [selected, setSelected] = useState(null);
-  const [anomalies, setAnomalies] = useState([]),
-    [anomaliesLoading, setAnomaliesLoading] = useState(true);
-  const [anomaliesDegraded, setAnomaliesDegraded] = useState(false),
-    [anomalyReason, setAnomalyReason] = useState('');
   const [elapsed, setElapsed] = useState(0);
   const [compact, setCompact] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
@@ -205,14 +200,11 @@ export default function EstateApp() {
     const request = ++counter.current;
     if (invalidRange) {
       setBusy(false);
-      setAnomaliesLoading(false);
       setError('Choose a valid start and end date within the available period.');
       return;
     }
     setBusy(true);
     setError('');
-    setAnomalies([]);
-    setAnomaliesLoading(true);
     const query = new URLSearchParams({ town, block, resolution: 'hourly' });
     if (period === 'custom') {
       query.set('from', from);
@@ -222,8 +214,6 @@ export default function EstateApp() {
       query.set('from', addDays(bounds.current.to, 1 - Number(period)));
     }
     try {
-      // Load the dashboard first. The ML pass then reuses the workspace the
-      // overview created, instead of racing it and seeding the same readings twice.
       const initial = bootData.current;
       bootData.current = null;
       const current = initial ?? (await estateApi(`/estate/overview?${query}`));
@@ -232,37 +222,9 @@ export default function EstateApp() {
       setData(current);
       setLoadedKey([role, town, block, period, from, to].join('|'));
       setBusy(false);
-      fetchMLAnomalies(town, block)
-        .then((anomRes) => {
-          if (request === counter.current) {
-            setAnomalies(
-              anomRes.anomalies
-                .filter((item) => current.blocks.some((block) => block.id === item.block_id))
-                .map((item) => {
-                  const registered = current.catalogue.find((block) => block.id === item.block_id);
-                  return {
-                    ...item,
-                    town: registered.town,
-                    block_label: `Blk ${registered.block} ${registered.street}`,
-                  };
-                }),
-            );
-            setAnomaliesDegraded(!!anomRes.degraded);
-            setAnomalyReason(anomRes.degradedReason || '');
-            setAnomaliesLoading(false);
-          }
-        })
-        .catch(() => {
-          if (request === counter.current) {
-            setAnomaliesDegraded(true);
-            setAnomalyReason('Live ML service could not be reached.');
-            setAnomaliesLoading(false);
-          }
-        });
     } catch (error) {
       if (request === counter.current) {
         setError(error.message);
-        setAnomaliesLoading(false);
       }
     } finally {
       if (request === counter.current) setBusy(false);
@@ -761,10 +723,9 @@ export default function EstateApp() {
                 setBlock(id);
                 window.scrollTo(0, 0);
               }}
-              anomalies={anomalies}
-              anomaliesLoading={anomaliesLoading}
-              anomaliesDegraded={anomaliesDegraded}
-              anomalyReason={anomalyReason}
+              town={town}
+              block={block}
+              ready={ready}
               onBlocks={() => navigate('estate-blocks')}
               onIssue={(issue) => setNewIssue(issue)}
               onOrders={() => navigate('estate-orders')}

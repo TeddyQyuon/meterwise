@@ -14,7 +14,7 @@ from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 try:
     import lightgbm as lgb
     HAS_LIGHTGBM = True
-except ImportError:
+except (ImportError, OSError):
     HAS_LIGHTGBM = False
 
 from sklearn.ensemble import HistGradientBoostingRegressor, RandomForestRegressor

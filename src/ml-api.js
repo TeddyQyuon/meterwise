@@ -115,8 +115,12 @@ export function fetchMLForecast(town = 'all', block = 'all', hours = 24, signal)
 /**
  * Fetch ML detected anomalies from backend, with fallback for development and tests.
  */
-export async function fetchMLAnomalies(town = 'all', block = 'all') {
+export async function fetchMLAnomalies(town = 'all', block = 'all', from, to) {
   const query = new URLSearchParams({town, block});
+  if (from && to) {
+    query.set('from', from);
+    query.set('to', to);
+  }
   let fallbackReason = 'ML service returned an unexpected response.';
   try {
     const data = await estateApi(`/estate/ml/anomalies?${query}`);
@@ -143,7 +147,6 @@ export async function fetchMLAnomalies(town = 'all', block = 'all') {
           value_kwh: val,
           baseline_kwh: baseline,
           excess_kwh: excess,
-          z_score: Number((excess / Math.max(1, baseline * 0.3)).toFixed(2)),
           severity: s,
           confidence: conf,
           root_cause: a.root_cause || 'Observed reading statistically deviates from baseline.',

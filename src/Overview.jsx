@@ -1,4 +1,4 @@
-import { lazy, Suspense, useId, useState } from 'react';
+import { lazy, Suspense, useEffect, useId, useState } from 'react';
 import {
   Activity,
   ArrowRight,
@@ -15,6 +15,7 @@ import {
   Zap,
   Sparkles,
 } from 'lucide-react';
+import { fetchMLAnomalies } from './ml-api';
 import { number, Panel, Pill } from './estate-ui';
 import { serviceLabels } from '../shared/estate';
 
@@ -463,18 +464,35 @@ function Inspections({ data, canWrite, onIssue, onOrders }) {
 }
 
 export default function Overview(props) {
-  const {
-    data,
-    anomalies,
-    anomaliesLoading,
-    anomaliesDegraded,
-    anomalyReason,
-    canWrite,
-    onIssue,
-    onOrders,
-    onForecast,
-  } = props;
+  const { data, town, block, ready, canWrite, onIssue, onOrders, onForecast } = props;
   const [open, setOpen] = useState(false);
+  const [result, setResult] = useState(null);
+  // Train the anomaly detector only when the detail panel is requested.
+  useEffect(() => {
+    if (!open || !ready || result?.data === data) return;
+    let active = true;
+    fetchMLAnomalies(town, block, data.from, data.to).then((res) => {
+      if (!active) return;
+      const permitted = new Map(data.blocks.map((item) => [item.id, item]));
+      const anomalies = res.anomalies
+        .filter((item) => permitted.has(item.block_id))
+        .map((item) => {
+          const registered = permitted.get(item.block_id);
+          return {
+            ...item,
+            town: registered.town,
+            block_label: 'Blk ' + registered.block + ' ' + registered.street,
+          };
+        });
+      setResult({ data, anomalies, degraded: res.degraded, reason: res.degradedReason });
+    });
+    return () => {
+      active = false;
+    };
+  }, [open, ready, data, town, block, result]);
+  const active = ready && result?.data === data ? result : null;
+  const anomalies = active?.anomalies ?? [];
+  const anomaliesDegraded = active?.degraded;
   return (
     <>
       <Metrics {...props} />
@@ -493,7 +511,7 @@ export default function Overview(props) {
         >
           <Sparkles size={18} />
           <strong>{anomaliesDegraded ? 'Demo insights' : 'Anomaly insights'}</strong>
-          <span>{anomaliesLoading ? 'Checking…' : anomalies.length}</span>
+          {(open || active) && <span>{active ? anomalies.length : 'Checking…'}</span>}
           <ChevronDown size={18} />
         </button>
         <button className="text-button" onClick={onForecast}>
@@ -504,9 +522,9 @@ export default function Overview(props) {
             <Suspense fallback={<div role="status">Loading insights…</div>}>
               <MLAnomalyPanel
                 anomalies={anomalies}
-                loading={anomaliesLoading}
+                loading={!active}
                 degraded={anomaliesDegraded}
-                degradedReason={anomalyReason}
+                degradedReason={active?.reason}
                 canWrite={canWrite}
                 onDispatchOrder={(issue) =>
                   onIssue(

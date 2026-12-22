@@ -3,7 +3,16 @@ name = "meterwise-api"
 version = "2.1.0"
 description = "Independent Singapore estate energy operations pilot"
 requires-python = ">=3.12,<3.13"
-dependencies = ["fastapi==0.142.2", "httpx==0.28.1", "uvicorn==0.54.0"]
+dependencies = [
+    "fastapi==0.142.2",
+    "httpx==0.28.1",
+    "lightgbm==4.7.0",
+    "numpy==1.26.4",
+    "pandas==2.1.4",
+    "scikit-learn==1.9.1",
+    "scipy==1.17.1",
+    "uvicorn==0.54.0",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests/python"]

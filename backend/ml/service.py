@@ -7,7 +7,7 @@ from typing import Any, Dict, List, Optional
 
 import pandas as pd
 
-from ..core import ApiError, iso, now, rounded
+from ..core import ApiError, add_days, day_start, iso, now, rounded
 from ..estate import ensure_estate, permitted_blocks, workspace_blocks, workspace_estate_meters
 from .anomaly import EstateAnomalyDetector
 from .forecasting import EnergyDemandSolarForecaster
@@ -45,7 +45,7 @@ def get_ml_forecast(
         raise ApiError(400, "Supported model types are 'lightgbm', 'gradient_boosting', or 'random_forest'.")
 
     workspace = access["workspace_id"]
-    ensure_estate(db, workspace)
+    end = ensure_estate(db, workspace)
     all_blocks = workspace_blocks(db, workspace)
     all_meters = workspace_estate_meters(db, workspace)
     permitted = permitted_blocks(access["role"], all_blocks, access.get("permitted_town"))
@@ -71,11 +71,18 @@ def get_ml_forecast(
     if not rows:
         raise ApiError(404, "No meter readings available to build ML forecasts.")
 
-    meter_map = {m["id"]: m for m in target_meters}
-    df_raw = pd.DataFrame(rows)
-    df_raw["recorded_dt"] = pd.to_datetime(df_raw["recorded_at"])
-    df_raw["block_id"] = df_raw["meter_id"].map(lambda mid: meter_map[mid]["block_id"])
-    df_raw["service"] = df_raw["meter_id"].map(lambda mid: meter_map[mid]["service"])
+    # Keep lag features aligned across blocks. Only the forecasting copy is
+    # filled. Dashboard totals and exports continue to withhold incomplete data.
+    index = pd.date_range(day_start(add_days(end, -13)), periods=14 * 24, freq="h").tz_convert("UTC")
+    frame = pd.DataFrame(rows)
+    frame["recorded_at"] = pd.to_datetime(frame["recorded_at"], utc=True)
+    values = frame.pivot(index="recorded_at", columns="meter_id", values="consumption_kwh")
+    values = values.reindex(index=index, columns=[m["id"] for m in target_meters])
+    imputed = int(values.isna().sum().sum())
+    if imputed:
+        values = values.fillna(values.shift(24))
+        if values.isna().any().any():
+            raise ApiError(422, "Repair missing readings or select a block with sufficient history.")
 
     forecaster = EnergyDemandSolarForecaster(model_type=model_type_param)
     block_forecasts: List[BlockForecast] = []
@@ -86,28 +93,15 @@ def get_ml_forecast(
 
     for block in target_blocks:
         b_id = block["id"]
-        b_rows = df_raw[df_raw["block_id"] == b_id]
-        if b_rows.empty:
-            continue
-
-        # Pivot to aggregate hourly common load (lighting + lifts + pumps) vs solar
-        pivoted = b_rows.pivot_table(
-            index="recorded_dt",
-            columns="service",
-            values="consumption_kwh",
-            aggfunc="sum",
-            fill_value=0.0,
-        ).reset_index()
-
-        # Compute common load
-        load_cols = [c for c in ["lighting", "lifts", "pumps"] if c in pivoted.columns]
-        pivoted["load_kwh"] = pivoted[load_cols].sum(axis=1) if load_cols else 0.0
-        pivoted["solar_kwh"] = pivoted["solar"] if "solar" in pivoted.columns else 0.0
-
+        meters = [m for m in target_meters if m["block_id"] == b_id]
+        if not meters:
+            raise ApiError(422, "Select a block with service meters.")
+        load = [m["id"] for m in meters if m["service"] != "solar"]
+        solar = [m["id"] for m in meters if m["service"] == "solar"]
         df_block_history = pd.DataFrame({
-            "timestamp": pivoted["recorded_dt"].tolist(),
-            "load_kwh": pivoted["load_kwh"].values,
-            "solar_kwh": pivoted["solar_kwh"].values,
+            "timestamp": index,
+            "load_kwh": values[load].sum(axis=1).values,
+            "solar_kwh": values[solar].sum(axis=1).values,
         })
 
         b_forecast = forecaster.forecast_block(df_block_history, block, horizon_hours=horizon_hours)
@@ -120,8 +114,6 @@ def get_ml_forecast(
         load_maes.append(b_forecast.load_metrics.mae)
         solar_maes.append(b_forecast.solar_metrics.mae)
 
-    if len(block_forecasts) != len(target_blocks):
-        raise ApiError(422, "One or more selected blocks have no readings. Choose a block with data.")
     solar_offset = (total_solar / max(total_load, 0.001)) * 100.0
 
     summary = ForecastSummary(
@@ -142,7 +134,7 @@ def get_ml_forecast(
         summary=summary,
         blocks=block_forecasts,
     )
-    return response.model_dump()
+    return {**response.model_dump(), "imputed_readings": imputed}
 
 
 def get_ml_anomalies(
@@ -198,12 +190,15 @@ def get_ml_anomalies(
     )
     params = [workspace, *[m["id"] for m in target_meters]]
 
-    if from_date:
-        sql += " AND recorded_at >= ?"
-        params.append(from_date + "T00:00:00.000Z")
-    if to_date:
-        sql += " AND recorded_at <= ?"
-        params.append(to_date + "T23:59:59.999Z")
+    try:
+        if from_date:
+            sql += " AND recorded_at >= ?"
+            params.append(iso(day_start(from_date)))
+        if to_date:
+            sql += " AND recorded_at < ?"
+            params.append(iso(day_start(add_days(to_date, 1))))
+    except (ValueError, TypeError, OverflowError):
+        raise ApiError(400, "Choose a valid Singapore date range.") from None
 
     sql += " ORDER BY recorded_at"
     readings = db.all(sql, params)

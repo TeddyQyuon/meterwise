@@ -98,6 +98,24 @@ def required_text(value, label, minimum, maximum):
     return value.strip()
 
 
+def number(value, label, minimum, maximum, whole=False):
+    """Read a JSON number (or numeric text from a form) within limits, or raise a 400."""
+    try:
+        if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+            raise ValueError
+        parsed = float(value)
+        if not math.isfinite(parsed) or not minimum <= parsed <= maximum or (whole and parsed != int(parsed)):
+            raise ValueError
+    except (ValueError, OverflowError):
+        kind = "a whole number" if whole else "a number"
+        raise ApiError(400, f"{label} must be {kind} from {minimum:g} to {maximum:g}.") from None
+    return int(parsed) if whole else parsed
+
+
+def text_or_empty(value):
+    return value.strip() if isinstance(value, str) else ""
+
+
 def require_manager(access, estate=False):
     if access["role"] != "manager":
         raise ApiError(403, "Area viewers cannot import readings or change work orders." if estate
