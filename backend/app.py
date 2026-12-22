@@ -105,8 +105,12 @@ def create_app(database=None, workspace_limit=100, trusted_origins=()):
             ensure_estate(db, ws)
             time = int(now().timestamp() * 1000)
             new_token = secrets.token_hex(32)
-            db.run("INSERT INTO sessions (token_hash,workspace_id,role,tenant_id,expires_at) VALUES (?,?,?,?,?)",
-                   [sha256(new_token), ws, auth_info["role"], auth_info.get("tenantId"), time + 604800000])
+            member_id = auth_info.pop("memberId")
+            db.batch([
+                ("INSERT INTO sessions (token_hash,workspace_id,role,tenant_id,expires_at) VALUES (?,?,?,?,?)",
+                 [sha256(new_token), ws, auth_info["role"], auth_info.get("tenantId"), time + 604800000]),
+                ("INSERT INTO session_members (token_hash,member_id) VALUES (?,?)", [sha256(new_token), member_id]),
+            ])
             response = json_response(auth_info, 201 if path.endswith("/register") else 200)
             response.set_cookie("mw_session", new_token, max_age=604800, httponly=True, samesite="lax", secure=secure)
             response.set_cookie("mw_workspace", ws, max_age=604800, httponly=True, samesite="lax", secure=secure)
@@ -115,7 +119,8 @@ def create_app(database=None, workspace_limit=100, trusted_origins=()):
             return response
         if path == "/api/auth/logout" and method == "POST":
             if token:
-                db.run("DELETE FROM sessions WHERE token_hash=?", [sha256(token)])
+                db.batch([("DELETE FROM session_members WHERE token_hash=?", [sha256(token)]),
+                          ("DELETE FROM sessions WHERE token_hash=?", [sha256(token)])])
             response = json_response({"ok": True})
             response.delete_cookie("mw_session")
             response.delete_cookie("mw_workspace")
@@ -156,16 +161,24 @@ def create_app(database=None, workspace_limit=100, trusted_origins=()):
         if not sessions:
             raise ApiError(401, "Your demo session has expired. Reload to continue.")
         access = dict(sessions[0])
-        org_rows = db.all(
-            "SELECT o.id AS org_id,o.name AS org_name,o.is_demo,u.name AS user_name,u.email AS user_email "
-            "FROM org_members m JOIN organizations o ON o.id=m.org_id JOIN users u ON u.id=m.user_id "
-            "WHERE m.workspace_id=? LIMIT 1",
-            [workspace],
+        # An organization session acts as the member who signed in, with that member's
+        # current role and town, so removing or restricting a member applies at once.
+        members = db.all(
+            "SELECT m.role,m.permitted_town,m.permitted_tenant_id,o.name AS org_name,o.is_demo,u.name AS user_name,"
+            "s.token_hash AS signed_in FROM org_members m JOIN organizations o ON o.id=m.org_id "
+            "JOIN users u ON u.id=m.user_id LEFT JOIN session_members s ON s.member_id=m.id AND s.token_hash=? "
+            "WHERE m.workspace_id=? ORDER BY signed_in IS NULL LIMIT 1",
+            [sha256(token), workspace],
         )
-        if org_rows:
-            access["actor_name"] = org_rows[0]["user_name"]
-            access["org_name"] = org_rows[0]["org_name"]
-            access["is_demo"] = bool(org_rows[0]["is_demo"])
+        if members:
+            member = members[0]
+            if not member["signed_in"]:
+                raise ApiError(401, "Your session has expired. Sign in again to continue.")
+            access.update(role=member["role"], tenant_id=member["permitted_tenant_id"],
+                          permitted_town=member["permitted_town"] or "", actor_name=member["user_name"],
+                          org_name=member["org_name"], is_demo=bool(member["is_demo"]))
+        elif workspace.startswith("ws_"):
+            raise ApiError(401, "Your session has expired. Sign in again to continue.")
         else:
             access["is_demo"] = True
         if path == "/api/auth/me" and method == "GET":

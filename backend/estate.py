@@ -5,7 +5,7 @@ import re
 from datetime import timedelta
 from uuid import uuid4
 
-from .auth import get_workspace_policy
+from .auth import EMAIL_RE, get_workspace_policy
 from .core import (
     ApiError,
     add_days,
@@ -16,6 +16,7 @@ from .core import (
     iso,
     json_response,
     now,
+    number,
     parse_time,
     plain_filename,
     require_manager,
@@ -23,6 +24,7 @@ from .core import (
     rounded,
     sha256,
     singapore_date,
+    text_or_empty,
 )
 from .csv_import import preview_import
 from .database import ROOT
@@ -118,7 +120,8 @@ def permitted_blocks(role, blocks=None, permitted_town=None):
     all_blocks = blocks if blocks is not None else BLOCKS
     if role in ("manager", "org_admin"):
         return all_blocks
-    target_town = permitted_town or "Ang Mo Kio"
+    # Only the shared demo defaults to a town. A signed-in member without one sees nothing.
+    target_town = "Ang Mo Kio" if permitted_town is None else permitted_town
     return [block for block in all_blocks if block["town"] == target_town]
 
 
@@ -248,6 +251,8 @@ def overview(db, access, query):
         raise ApiError(404, "Block not found in this area view.")
     blocks = [block for block in permitted if (town == "all" or block["town"] == town)
               and (block_id == "all" or block["id"] == block_id)]
+    if not permitted:
+        raise ApiError(403, "No town is assigned to your account. Ask your workspace manager for access.")
     if not blocks:
         raise ApiError(400, "The selected block does not belong to that town.")
     meters = [meter for meter in all_meters if any(block["id"] == meter["block_id"] for block in blocks)]
@@ -312,11 +317,9 @@ def handle_estate(db, access, path, method, query, body):
             town = required_text(body.get("town"), "Town", 2, 60)
             block_no = required_text(body.get("block"), "Block number", 1, 20)
             street = required_text(body.get("street"), "Street name", 3, 120).upper()
-            units = int(body.get("units", 0))
-            floors = int(body.get("floors", 0))
-            completed = int(body.get("completed", 2020))
-            if not (1 <= units <= 2000 and 1 <= floors <= 100 and 1950 <= completed <= 2035):
-                raise ApiError(400, "Provide valid units (1–2000), floors (1–100), and completion year.")
+            units = number(body.get("units", 0), "Units", 1, 2000, whole=True)
+            floors = number(body.get("floors", 0), "Floors", 1, 100, whole=True)
+            completed = number(body.get("completed", 2020), "Completion year", 1950, 2035, whole=True)
             db.run(
                 "INSERT INTO estate_blocks (key,workspace_id,id,town,block,street,units,floors,completed,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
                 [f"{workspace}|{block_id}", workspace, block_id, town, block_no, street, units, floors, completed, iso(now())],
@@ -336,14 +339,14 @@ def handle_estate(db, access, path, method, query, body):
             if not block_obj:
                 raise ApiError(400, "Choose a registered estate block.")
             service = body.get("service")
-            if service not in SERVICE_LABELS:
+            if not isinstance(service, str) or service not in SERVICE_LABELS:
                 raise ApiError(400, "Choose a valid service (lighting, lifts, pumps, solar).")
             name = required_text(body.get("name") or SERVICE_LABELS[service], "Meter name", 2, 80)
-            threshold = float(body.get("thresholdKwh", 10.0))
+            threshold = number(body.get("thresholdKwh", 10.0), "Threshold (kWh)", 0.1, 100_000)
             reading_mode = body.get("readingMode", "interval_kwh")
-            multiplier = float(body.get("multiplier", 1.0))
-            if reading_mode not in ("interval_kwh", "cumulative_register") or not (0.1 <= threshold <= 100_000) or not (0.001 <= multiplier <= 10_000):
-                raise ApiError(400, "Provide a valid threshold, reading mode, and multiplier.")
+            multiplier = number(body.get("multiplier", 1.0), "Multiplier", 0.001, 10_000)
+            if reading_mode not in ("interval_kwh", "cumulative_register"):
+                raise ApiError(400, "Choose interval readings or a cumulative register.")
             location = f'Blk {block_obj["block"]} {block_obj["street"]}'
             db.run(
                 "INSERT INTO estate_meters (key,workspace_id,id,name,block_id,service,tenant_id,location,interval_minutes,threshold_kwh,reading_mode,multiplier,last_register_value) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -355,16 +358,19 @@ def handle_estate(db, access, path, method, query, body):
             return json_response(policy)
         if method == "PATCH":
             require_manager(access, True)
-            tariff = float(body.get("tariff", policy["tariff"]))
-            grid_factor = float(body.get("gridFactor", policy["gridFactor"]))
-            solar_export = float(body.get("solarExportRate", policy.get("solarExportRate") or 0.0))
-            high_hours = int(body.get("highPriorityHours", policy["highPriorityHours"]))
-            other_hours = int(body.get("otherPriorityHours", policy["otherPriorityHours"]))
-            if not (0.01 <= tariff <= 5.0 and 0.0 <= grid_factor <= 5.0 and 1 <= high_hours <= 720 and 1 <= other_hours <= 720):
-                raise ApiError(400, "Provide valid tariff, carbon factor, and SLA target hours.")
+            tariff = number(body.get("tariff", policy["tariff"]), "Tariff (S$ per kWh)", 0.01, 5)
+            grid_factor = number(body.get("gridFactor", policy["gridFactor"]), "Carbon factor", 0, 5)
+            grid_year = number(body.get("gridFactorYear", policy["gridFactorYear"]), "Carbon factor year", 2000, 2100, whole=True)
+            solar_export = number(body.get("solarExportRate", policy.get("solarExportRate") or 0.0), "Solar export rate", 0, 5)
+            high_hours = number(body.get("highPriorityHours", policy["highPriorityHours"]), "High-priority hours", 1, 720, whole=True)
+            other_hours = number(body.get("otherPriorityHours", policy["otherPriorityHours"]), "Other-priority hours", 1, 720, whole=True)
+            # Fields left out keep their saved value; an explicit null clears a time-of-use tariff.
+            peak, offpeak = (None if value is None else rounded(number(value, label, 0.01, 5), 4) for value, label in (
+                (body.get("peakTariff", policy.get("peakTariff")), "Peak tariff"),
+                (body.get("offpeakTariff", policy.get("offpeakTariff")), "Off-peak tariff")))
             db.run(
                 "INSERT OR REPLACE INTO workspace_policies (workspace_id,tariff_sgd_per_kwh,peak_tariff_sgd,offpeak_tariff_sgd,solar_export_rate_sgd,grid_factor_kg_co2,grid_factor_year,high_priority_sla_hours,normal_priority_sla_hours,timezone,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                [workspace, rounded(tariff, 4), body.get("peakTariff"), body.get("offpeakTariff"), rounded(solar_export, 4), rounded(grid_factor, 4), int(body.get("gridFactorYear", 2024)), high_hours, other_hours, "Asia/Singapore", iso(now())],
+                [workspace, rounded(tariff, 4), peak, offpeak, rounded(solar_export, 4), rounded(grid_factor, 4), grid_year, high_hours, other_hours, "Asia/Singapore", iso(now())],
             )
             return json_response(get_workspace_policy(db, workspace, POLICY))
     if path == "/api/estate/teams":
@@ -377,7 +383,9 @@ def handle_estate(db, access, path, method, query, body):
             if specialty not in ("lighting", "lifts", "pumps", "solar", "general"):
                 raise ApiError(400, "Choose a valid team specialty.")
             team_id = f"team_{uuid4().hex[:12]}"
-            email = (body.get("contactEmail") or "").strip() or None
+            email = text_or_empty(body.get("contactEmail")) or None
+            if email and (len(email) > 120 or not EMAIL_RE.fullmatch(email)):
+                raise ApiError(400, "Provide a valid contact email, or leave it blank.")
             db.run(
                 "INSERT INTO contractor_teams (id,workspace_id,name,specialty,contact_email,webhook_url,created_at) VALUES (?,?,?,?,?,?,?)",
                 [team_id, workspace, name, specialty, email, None, iso(now())],

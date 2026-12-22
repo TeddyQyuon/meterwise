@@ -5,7 +5,7 @@ import re
 import secrets
 from uuid import uuid4
 
-from .core import ApiError, iso, now, required_text, rounded, sha256
+from .core import ApiError, iso, now, number, required_text, rounded, sha256, text_or_empty
 
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 SLUG_RE = re.compile(r"[^a-z0-9]+")
@@ -45,7 +45,7 @@ def register_organization(db, body: dict) -> dict:
     """Create a new client Organization, Workspace, Policy, and Admin User atomically."""
     org_name = required_text(body.get("orgName"), "Organization name", 2, 100)
     admin_name = required_text(body.get("name"), "Admin name", 2, 80)
-    email = (body.get("email") or "").strip().lower()
+    email = text_or_empty(body.get("email")).lower()
     if not EMAIL_RE.fullmatch(email) or len(email) > 120:
         raise ApiError(400, "Provide a valid work email address.")
     pwd_hash = hash_password(body.get("password", ""))
@@ -59,9 +59,7 @@ def register_organization(db, body: dict) -> dict:
     member_id = f"mem_{uuid4().hex[:16]}"
     slug = f"{slugify(org_name)}-{secrets.token_hex(3)}"
     timestamp = iso(now())
-    tariff = float(body.get("tariff", 0.285))
-    if not 0.01 <= tariff <= 5.0:
-        raise ApiError(400, "Tariff must be between S$0.01 and S$5.00 per kWh.")
+    tariff = number(body.get("tariff", 0.285), "Tariff (S$ per kWh)", 0.01, 5)
 
     db.batch([
         ("INSERT INTO organizations (id,slug,name,plan,is_demo,created_at) VALUES (?,?,?,?,?,?)",
@@ -80,19 +78,20 @@ def register_organization(db, body: dict) -> dict:
         "workspaceId": workspace_id,
         "user": {"id": user_id, "email": email, "name": admin_name},
         "role": "manager",
+        "memberId": member_id,
     }
 
 
 def authenticate_user(db, body: dict) -> dict:
     """Verify email/password credentials and return active workspace membership."""
-    email = (body.get("email") or "").strip().lower()
+    email = text_or_empty(body.get("email")).lower()
     password = body.get("password") or ""
     users = db.all("SELECT id,email,name,password_hash FROM users WHERE email=?", [email])
     if not users or not verify_password(password, users[0]["password_hash"]):
         raise ApiError(401, "Invalid email or password.")
     user = users[0]
     memberships = db.all(
-        "SELECT m.org_id,m.workspace_id,m.role,m.permitted_town,m.permitted_tenant_id,o.name AS org_name "
+        "SELECT m.id,m.org_id,m.workspace_id,m.role,m.permitted_town,m.permitted_tenant_id,o.name AS org_name "
         "FROM org_members m JOIN organizations o ON o.id=m.org_id WHERE m.user_id=? ORDER BY m.created_at",
         [user["id"]],
     )
@@ -106,6 +105,7 @@ def authenticate_user(db, body: dict) -> dict:
         "role": active["role"],
         "tenantId": active["permitted_tenant_id"],
         "permittedTown": active["permitted_town"],
+        "memberId": active["id"],
         "user": {"id": user["id"], "email": user["email"], "name": user["name"]},
     }
 

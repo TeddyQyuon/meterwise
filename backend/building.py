@@ -13,6 +13,7 @@ from .core import (
     iso,
     json_response,
     now,
+    number,
     plain_filename,
     require_manager,
     required_text,
@@ -184,9 +185,7 @@ def handle_building(db, access, path, method, query, body):
     if path == "/api/workspace" and method == "PATCH":
         require_manager(access)
         name = required_text(body.get("name"), "Building name", 2, 100)
-        tariff = float(body.get("tariff", 0.285))
-        if not 0.01 <= tariff <= 5.0:
-            raise ApiError(400, "Tariff must be between S$0.01 and S$5.00 per kWh.")
+        tariff = number(body.get("tariff", 0.285), "Tariff (S$ per kWh)", 0.01, 5)
         db.run("UPDATE workspaces SET name=?,tariff=? WHERE id=?", [name, rounded(tariff, 4), workspace])
         return json_response({"ok": True, "name": name, "tariff": rounded(tariff, 4)})
     if path == "/api/tenants" and method == "POST":
@@ -207,10 +206,10 @@ def handle_building(db, access, path, method, query, body):
         location = required_text(body.get("location"), "Meter location", 2, 80)
         tenant_id = body.get("tenantId")
         tenants = db.all("SELECT id FROM tenants WHERE workspace_id=?", [workspace])
-        threshold = float(body.get("threshold", 15.0))
-        interval = int(body.get("intervalMinutes", 60))
+        threshold = number(body.get("threshold", 15.0), "Threshold (kWh)", 0.1, 100_000)
+        interval = number(body.get("intervalMinutes", 60), "Interval (minutes)", 15, 60, whole=True)
         if (not any(t["id"] == tenant_id for t in tenants)
-                or not 0.1 <= threshold <= 100_000 or interval not in (15, 30, 60)):
+                or interval not in (15, 30, 60)):
             raise ApiError(400, "Choose a registered tenant, a valid threshold, and a 15/30/60-minute interval.")
         db.run("INSERT OR REPLACE INTO meters (key,workspace_id,id,name,tenant_id,location,threshold_kwh,interval_minutes) VALUES (?,?,?,?,?,?,?,?)",
                [f"{workspace}|{meter_id}", workspace, meter_id, name, tenant_id, location, threshold, interval])
@@ -265,7 +264,7 @@ def handle_building(db, access, path, method, query, body):
                 raise ApiError(400, "Add a note or change the status.")
             db.batch([("UPDATE alerts SET status=? WHERE workspace_id=? AND id=?", [body["status"], workspace, alert_id]),
                       ("INSERT INTO notes (id,workspace_id,alert_id,body,author,created_at) VALUES (?,?,?,?,?,?)",
-                       [str(uuid4()), workspace, alert_id, note or f'Status changed to {body["status"]}.', "Facilities manager", iso(now())])])
+                       [str(uuid4()), workspace, alert_id, note or f'Status changed to {body["status"]}.', access.get("actor_name") or "Facilities manager", iso(now())])])
             return json_response({"ok": True})
     if path == "/api/reports.csv" and method == "GET":
         data = dashboard(db, access, query)
